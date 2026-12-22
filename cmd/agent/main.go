@@ -86,6 +86,7 @@ func makeReport(args []string) error {
 	in := fs.String("in", "recording.json", "recording to read")
 	stepsFile := fs.String("steps", "", "job from GitHub's API (optional)")
 	jobID := fs.String("job-id", "", "job ID")
+	self := fs.String("self", "", "GITHUB_ACTION of the profiler itself, to leave it out")
 	md := fs.String("md", "", "where to write the Markdown summary")
 	out := fs.String("json", "", "where to write the full report")
 	_ = fs.Parse(args)
@@ -108,7 +109,7 @@ func makeReport(args []string) error {
 			return err
 		}
 	}
-	rep := report.Build(&rec, job, *jobID)
+	rep := report.Build(&rec, job, *jobID, *self)
 	if *out != "" {
 		b, err := json.Marshal(rep)
 		if err != nil {
