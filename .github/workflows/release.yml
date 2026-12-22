@@ -1,0 +1,33 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "For example v0.1.0", required: true }
+permissions: { contents: write }
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - run: make image
+      - run: make check build
+      - name: Pin the agents' checksums
+        run: |
+          sum() { sha256sum "bin/agent-linux-$1" | cut -d' ' -f1; }
+          jq -n --arg v "$VERSION" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
+            '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
+          make action
+      - name: Tag and publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add action/release.json dist
+          git commit -m "Release $VERSION"
+          git tag "$VERSION"
+          git push origin "$VERSION"
+          gh release create "$VERSION" bin/agent-linux-* --generate-notes --prerelease

@@ -1,0 +1,2 @@
+name: JavaScript test action
+runs: { using: node24, main: main.cjs, post: post.cjs }

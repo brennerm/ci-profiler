@@ -1,0 +1,91 @@
+// Package model is the raw recording passed from `record` to `report`.
+// It never contains raw arguments or environment values.
+package model
+
+import "time"
+
+type Stat struct {
+	CPU     uint64 `json:"cpu_ns"`
+	RunQ    uint64 `json:"runq_ns"`
+	IO      uint64 `json:"disk_wait_ns"`
+	Sleep   uint64 `json:"sleep_ns"`
+	RX      uint64 `json:"rx"`
+	TX      uint64 `json:"tx"`
+	RXLocal uint64 `json:"rx_local"`
+	TXLocal uint64 `json:"tx_local"`
+}
+
+func (s *Stat) Add(o Stat) {
+	s.CPU += o.CPU
+	s.RunQ += o.RunQ
+	s.IO += o.IO
+	s.Sleep += o.Sleep
+	s.RX += o.RX
+	s.TX += o.TX
+	s.RXLocal += o.RXLocal
+	s.TXLocal += o.TXLocal
+}
+
+// Proc times are milliseconds since the recording started. Parent is an index
+// into Recording.Procs, or -1.
+type Proc struct {
+	PID     int     `json:"pid"`
+	Parent  int     `json:"parent"`
+	Tag     int     `json:"tag"`
+	Start   float64 `json:"start_ms"`
+	End     float64 `json:"end_ms"`
+	Label   string  `json:"label"`
+	Tool    bool    `json:"tool,omitempty"` // Label is a recognised tool and subcommand
+	Exec    bool    `json:"exec"`           // false: forked without running a program of its own
+	Running bool    `json:"running,omitempty"`
+	Exit    int     `json:"exit"`
+	Stat    Stat    `json:"stat"`
+}
+
+// Tag is one direct child of the runner's worker, with everything it started.
+type Tag struct {
+	ID     int     `json:"id"`
+	Action string  `json:"action"` // GITHUB_ACTION, empty if it had none or couldn't be read
+	EnvOK  bool    `json:"env_ok"` // whether the environment could be read
+	Root   int     `json:"root"`
+	Start  float64 `json:"start_ms"`
+	End    float64 `json:"end_ms"`
+	Stat   Stat    `json:"stat"`
+	Slices []Slice `json:"slices"`
+}
+
+// Slice is what a tag did in one sampling interval: CPU, run-queue wait and
+// disk wait in microseconds, then bytes received from other machines.
+type Slice [4]uint64
+
+type Conn struct {
+	Proc  int     `json:"proc"`
+	Host  string  `json:"host"` // name from DNS, or the address
+	Port  int     `json:"port"`
+	RX    uint64  `json:"rx"`
+	TX    uint64  `json:"tx"`
+	First float64 `json:"first_ms"`
+	Last  float64 `json:"last_ms"`
+}
+
+type Lost struct {
+	Events uint64 `json:"events"`
+	Procs  uint64 `json:"procs"`
+	Conns  uint64 `json:"conns"`
+	Tags   uint64 `json:"tags"`
+}
+
+type Recording struct {
+	Version   int       `json:"version"`
+	Kernel    string    `json:"kernel"`
+	CPUs      int       `json:"cpus"`
+	StartedAt time.Time `json:"started_at"`
+	Duration  float64   `json:"duration_ms"`
+	SliceMS   float64   `json:"slice_ms"`
+	AgentCPU  uint64    `json:"agent_cpu_ns"`
+	Untagged  Stat      `json:"untagged"`
+	Lost      Lost      `json:"lost"`
+	Tags      []Tag     `json:"tags"`
+	Procs     []Proc    `json:"procs"`
+	Conns     []Conn    `json:"conns"`
+}

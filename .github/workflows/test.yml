@@ -1,0 +1,73 @@
+name: Test
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "test-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: make image
+      - run: make check build
+      - uses: actions/upload-artifact@v7
+        with: { name: agent, path: bin/ }
+
+  integration:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: agent, path: bin }
+      - run: chmod +x bin/*
+      - run: sudo env "PATH=$PATH" python3 test/integration.py bin/agent-linux-amd64
+      - if: ${{ !cancelled() }}
+        run: sudo python3 test/overhead.py bin/agent-linux-amd64 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  profile:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, ubuntu-26.04], variant: [a, b] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      # Workflows elsewhere put the profiler first. Here it has to be checked out.
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: agent, path: bin }
+      - uses: ./
+        with: { agent-path: bin/agent-linux-amd64 }
+      - name: Named step
+        id: my-step
+        run: test/burn.sh named 2
+      - run: test/burn.sh run-1 2
+      - run: test/burn.sh run-2 2
+      - run: "true"
+      - uses: ./test/composite
+      - uses: ./test/js-action
+      - name: Background process
+        run: test/burn.sh background 4 &
+      - name: Download
+        run: |
+          curl -sfo /dev/null -H "X-Test: hunter2" "https://speed.cloudflare.com/__down?bytes=50000000"
+      - name: Docker build
+        run: |
+          printf 'FROM alpine\nRUN i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done\n' | docker build --no-cache -q -
+
+  verify:
+    needs: profile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { pattern: ci-profile-*, path: reports }
+      - run: python3 test/verify.py reports 4
