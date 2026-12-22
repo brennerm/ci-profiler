@@ -1,0 +1,19 @@
+name: CI profiler
+description: Shows which commands use the time, CPU and network of each step, using eBPF
+author: brennerm
+branding: { icon: activity, color: blue }
+inputs:
+  job-id:
+    description: ID of this job. The default is right.
+    default: ${{ job.check_run_id }}
+  token:
+    description: Token to read this job's step names with
+    default: ${{ github.token }}
+  agent-path:
+    description: Agent binary to use instead of downloading the release
+    default: ''
+runs:
+  using: node24
+  main: dist/main.js
+  post: dist/post.js
+  post-if: always()

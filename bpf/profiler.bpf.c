@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-2.0 OR MIT
+#include "kernel.h"
+#include <bpf/bpf_core_read.h>
+#include <bpf/bpf_endian.h>
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+
+char LICENSE[] SEC("license") = "Dual MIT/GPL";
+
+#define MAX_TAGS 1024
+#define MAX_CPUS 1024
+#define ARGS_LEN 512
+#define FILE_LEN 128
+#define DNS_LEN 512
+
+/* A tag identifies one direct child of the runner's worker and everything it
+ * started. Tag 0 is everything else on the machine. */
+
+volatile const __u32 worker_tgid;
+
+struct stat {
+	__u64 cpu, runq, io, sleep; /* ns, summed over threads */
+	__u64 rx, tx, rx_local, tx_local;
+};
+struct pkey { __u64 start; __u32 tgid; __u32 pad; };
+struct ckey { struct pkey p; __u32 addr[4]; __u16 port; __u16 pad[3]; };
+struct conn { __u64 rx, tx, first, last; };
+struct cpu_cur { __u64 ts; __u32 tag; __u32 pid; };
+
+enum { ST_RUNNING, ST_RUNNABLE, ST_IO, ST_SLEEP };
+struct tinfo { __u64 ts; __u32 tag; __u32 state; };
+
+enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS };
+struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
+struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
+struct ev_exec { struct ev_hdr h; __u32 args_len; __u32 pad; char file[FILE_LEN]; char args[ARGS_LEN]; };
+struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
+struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
+
+/* Keeps the event types in BTF, so bpf2go can generate Go structs. */
+const struct ev_fork *_u1 __attribute__((unused));
+const struct ev_exec *_u2 __attribute__((unused));
+const struct ev_exit *_u3 __attribute__((unused));
+const struct ev_dns *_u4 __attribute__((unused));
+
+struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 16 << 20); } events SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, MAX_TAGS); __type(key, __u32); __type(value, struct stat); } tags SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct pkey); __type(value, struct stat); } procs SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct ckey); __type(value, struct conn); } conns SEC(".maps");
+/* Indexed by CPU, so the agent can add the time of whatever is running now. */
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, MAX_CPUS); __type(key, __u32); __type(value, struct cpu_cur); } cpus SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_TASK_STORAGE); __uint(map_flags, BPF_F_NO_PREALLOC); __type(key, int); __type(value, struct tinfo); } tasks SEC(".maps");
+
+__u32 next_tag = 1;
+__u64 lost_events, lost_procs, lost_conns, lost_tags;
+
+static __always_inline void add(__u64 *p, __u64 v) { __sync_fetch_and_add(p, v); }
+
+static __always_inline struct pkey key_of(struct task_struct *t)
+{
+	struct pkey k = { .tgid = BPF_CORE_READ(t, tgid), .start = BPF_CORE_READ(t, group_leader, start_boottime) };
+	return k;
+}
+
+static __always_inline struct stat *tag_stat(__u32 tag) { return bpf_map_lookup_elem(&tags, &tag); }
+
+static __always_inline struct stat *proc_stat(struct task_struct *t)
+{
+	/* The exit event has already reported and removed this process. */
+	if ((BPF_CORE_READ(t, flags) & PF_EXITING) && BPF_CORE_READ(t, signal, live.counter) == 0)
+		return 0;
+	struct pkey k = key_of(t);
+	struct stat *s = bpf_map_lookup_elem(&procs, &k);
+	if (s)
+		return s;
+	struct stat zero = {};
+	bpf_map_update_elem(&procs, &k, &zero, BPF_NOEXIST);
+	s = bpf_map_lookup_elem(&procs, &k);
+	if (!s)
+		add(&lost_procs, 1);
+	return s;
+}
+
+static __always_inline void wait_done(struct task_struct *t, struct tinfo *ti, __u64 now)
+{
+	__u64 d = now - ti->ts;
+	__u32 st = ti->state;
+	if (st == ST_RUNNING || !ti->ts || now < ti->ts)
+		return;
+	struct stat *a = tag_stat(ti->tag), *b = proc_stat(t);
+	if (a)
+		add(st == ST_RUNNABLE ? &a->runq : st == ST_IO ? &a->io : &a->sleep, d);
+	if (b)
+		add(st == ST_RUNNABLE ? &b->runq : st == ST_IO ? &b->io : &b->sleep, d);
+}
+
+SEC("tp_btf/sched_switch")
+int BPF_PROG(on_switch, bool preempt, struct task_struct *prev, struct task_struct *next, unsigned int prev_state)
+{
+	__u64 now = bpf_ktime_get_ns();
+	__u32 cpu = bpf_get_smp_processor_id();
+	struct cpu_cur *c = bpf_map_lookup_elem(&cpus, &cpu);
+	if (!c)
+		return 0;
+
+	if (prev->pid) {
+		struct tinfo *ti = bpf_task_storage_get(&tasks, prev, 0, 0);
+		__u32 tag = ti ? ti->tag : 0;
+		if (c->ts) {
+			struct stat *a = tag_stat(tag), *b = proc_stat(prev);
+			if (a)
+				add(&a->cpu, now - c->ts);
+			if (b)
+				add(&b->cpu, now - c->ts);
+		}
+		if (ti) {
+			ti->ts = now;
+			ti->state = (preempt || !prev_state) ? ST_RUNNABLE
+				  : BPF_CORE_READ_BITFIELD(prev, in_iowait) ? ST_IO : ST_SLEEP;
+		}
+	}
+
+	c->ts = now;
+	c->pid = next->pid;
+	c->tag = 0;
+	if (next->pid) {
+		struct tinfo *ti = bpf_task_storage_get(&tasks, next, 0, 0);
+		if (ti) {
+			c->tag = ti->tag;
+			wait_done(next, ti, now);
+			ti->state = ST_RUNNING;
+			ti->ts = now;
+		}
+	}
+	return 0;
+}
+
+SEC("tp_btf/sched_wakeup")
+int BPF_PROG(on_wakeup, struct task_struct *p)
+{
+	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
+	if (!ti || (ti->state != ST_IO && ti->state != ST_SLEEP))
+		return 0;
+	__u64 now = bpf_ktime_get_ns();
+	wait_done(p, ti, now);
+	ti->state = ST_RUNNABLE;
+	ti->ts = now;
+	return 0;
+}
+
+#define RESERVE(type) ({ type *e_ = bpf_ringbuf_reserve(&events, sizeof(type), 0); if (!e_) add(&lost_events, 1); e_; })
+
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
+{
+	bool new_proc = child->tgid != parent->tgid, root = false;
+	struct tinfo *pi = bpf_task_storage_get(&tasks, parent, 0, 0);
+	__u32 tag = pi ? pi->tag : 0;
+	__u64 now = bpf_ktime_get_ns();
+
+	if (new_proc && parent->tgid == worker_tgid) {
+		tag = __sync_fetch_and_add(&next_tag, 1);
+		if (tag >= MAX_TAGS) {
+			add(&lost_tags, 1);
+			tag = 0;
+		} else {
+			root = true;
+		}
+	}
+	if (tag) {
+		struct tinfo init = { .ts = now, .tag = tag, .state = ST_RUNNABLE };
+		if (!bpf_task_storage_get(&tasks, child, &init, BPF_LOCAL_STORAGE_GET_F_CREATE))
+			add(&lost_procs, 1);
+	}
+	if (!new_proc)
+		return 0;
+
+	proc_stat(child);
+	struct ev_fork *e = RESERVE(struct ev_fork);
+	if (!e)
+		return 0;
+	e->h.type = EV_FORK;
+	e->h.tag = tag;
+	e->h.ts = now;
+	e->h.p = key_of(child);
+	e->ppid = parent->tgid;
+	e->is_root = root;
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+SEC("tp_btf/sched_process_exec")
+int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *bprm)
+{
+	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
+	struct ev_exec *e = RESERVE(struct ev_exec);
+	if (!e)
+		return 0;
+	e->h.type = EV_EXEC;
+	e->h.tag = ti ? ti->tag : 0;
+	e->h.ts = bpf_ktime_get_ns();
+	e->h.p = key_of(p);
+	if (bpf_probe_read_kernel_str(e->file, sizeof(e->file), bprm->filename) < 0)
+		e->file[0] = 0;
+	unsigned long start = BPF_CORE_READ(p, mm, arg_start), end = BPF_CORE_READ(p, mm, arg_end);
+	__u64 len = end - start;
+	if (len > ARGS_LEN)
+		len = ARGS_LEN;
+	e->args_len = bpf_probe_read_user(e->args, len, (void *)start) ? 0 : len;
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(on_exit, struct task_struct *p)
+{
+	if (BPF_CORE_READ(p, signal, live.counter) != 0)
+		return 0;
+	struct pkey k = key_of(p);
+	struct stat *s = bpf_map_lookup_elem(&procs, &k), copy = {};
+	if (s)
+		copy = *s;
+	/* Several threads can see live == 0; only the one that deletes reports. */
+	if (!s || bpf_map_delete_elem(&procs, &k))
+		return 0;
+
+	__u64 now = bpf_ktime_get_ns();
+	__u32 cpu = bpf_get_smp_processor_id();
+	struct cpu_cur *c = bpf_map_lookup_elem(&cpus, &cpu);
+	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
+	if (c && c->ts)
+		copy.cpu += now - c->ts; /* the tag gets this at the next switch */
+
+	struct ev_exit *e = RESERVE(struct ev_exit);
+	if (!e)
+		return 0;
+	e->h.type = EV_EXIT;
+	e->h.tag = ti ? ti->tag : 0;
+	e->h.ts = now;
+	e->h.p = k;
+	e->s = copy;
+	e->code = BPF_CORE_READ(p, exit_code);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+	struct ckey k = { .p = key_of(t) };
+	bool local = false;
+	if (sk->__sk_common.skc_family == AF_INET) {
+		k.addr[2] = bpf_htonl(0xffff);
+		k.addr[3] = sk->__sk_common.skc_daddr;
+	} else {
+		BPF_CORE_READ_INTO(&k.addr, sk, __sk_common.skc_v6_daddr.in6_u.u6_addr32);
+		local = !k.addr[0] && !k.addr[1] && !k.addr[2] && k.addr[3] == bpf_htonl(1);
+	}
+	if (!k.addr[0] && !k.addr[1] && k.addr[2] == bpf_htonl(0xffff) && (bpf_ntohl(k.addr[3]) >> 24) == 127)
+		local = true;
+	k.port = bpf_ntohs(sk->__sk_common.skc_dport);
+
+	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
+	struct stat *a = tag_stat(ti ? ti->tag : 0), *b = proc_stat(t);
+	if (a)
+		add(rx ? (local ? &a->rx_local : &a->rx) : (local ? &a->tx_local : &a->tx), bytes);
+	if (b)
+		add(rx ? (local ? &b->rx_local : &b->rx) : (local ? &b->tx_local : &b->tx), bytes);
+	if (local)
+		return;
+
+	__u64 now = bpf_ktime_get_ns();
+	struct conn *c = bpf_map_lookup_elem(&conns, &k);
+	if (!c) {
+		struct conn init = { .first = now };
+		bpf_map_update_elem(&conns, &k, &init, BPF_NOEXIST);
+		c = bpf_map_lookup_elem(&conns, &k);
+		if (!c) {
+			add(&lost_conns, 1);
+			return;
+		}
+	}
+	add(rx ? &c->rx : &c->tx, bytes);
+	c->last = now;
+}
+
+SEC("fentry/tcp_cleanup_rbuf")
+int BPF_PROG(on_tcp_recv, struct sock *sk, int copied)
+{
+	if (copied > 0)
+		count_tcp(sk, copied, true);
+	return 0;
+}
+
+SEC("fexit/tcp_sendmsg")
+int BPF_PROG(on_tcp_send, struct sock *sk, struct msghdr *msg, __u64 size, int ret)
+{
+	if (ret > 0)
+		count_tcp(sk, ret, false);
+	return 0;
+}
+
+/* DNS answers, copied to the agent to map addresses to names. */
+SEC("cgroup_skb/ingress")
+int on_ingress(struct __sk_buff *skb)
+{
+	__u8 b0, proto;
+	__u16 sport;
+	__u32 off;
+	if (bpf_skb_load_bytes(skb, 0, &b0, 1))
+		return 1;
+	if (b0 >> 4 == 4) {
+		if (bpf_skb_load_bytes(skb, 9, &proto, 1))
+			return 1;
+		off = (b0 & 15) * 4;
+	} else {
+		if (bpf_skb_load_bytes(skb, 6, &proto, 1))
+			return 1;
+		off = 40;
+	}
+	if (proto != 17 || bpf_skb_load_bytes(skb, off, &sport, 2) || sport != bpf_htons(53))
+		return 1;
+	off += 8;
+	__u32 len = skb->len;
+	if (len <= off)
+		return 1;
+	len -= off;
+	if (len > DNS_LEN)
+		len = DNS_LEN;
+	struct ev_dns *e = RESERVE(struct ev_dns);
+	if (!e)
+		return 1;
+	__builtin_memset(&e->h, 0, sizeof(e->h));
+	e->h.type = EV_DNS;
+	e->h.ts = bpf_ktime_get_ns();
+	barrier_var(len); /* keep the bounds check below for the verifier */
+	e->len = len;
+	if (len < 1 || len > DNS_LEN || bpf_skb_load_bytes(skb, off, e->data, len)) {
+		bpf_ringbuf_discard(e, 0);
+		return 1;
+	}
+	bpf_ringbuf_submit(e, 0);
+	return 1;
+}

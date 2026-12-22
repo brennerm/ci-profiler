@@ -1,0 +1,391 @@
+// Package report turns a recording into the job summary and the JSON artifact.
+package report
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/brennerm/ci-profiler/internal/model"
+	"github.com/brennerm/ci-profiler/internal/steps"
+)
+
+// Time is how a step's wall time divides up, in milliseconds. The labels are
+// heuristics: each sampling interval gets exactly one.
+type Time struct {
+	CPU     float64 `json:"cpu_ms"`
+	CPUWait float64 `json:"cpu_wait_ms"`
+	Disk    float64 `json:"disk_ms"`
+	Net     float64 `json:"network_ms"`
+	Idle    float64 `json:"idle_ms"`
+}
+
+type Step struct {
+	steps.Step
+	Stat      model.Stat `json:"stat"`
+	Cores     float64    `json:"avg_cores"`
+	Time      Time       `json:"time"`
+	NetActive float64    `json:"network_active_ms"` // any interval with received data
+	Commands  []Command  `json:"commands"`
+}
+
+// Command is a program a step ran, with everything it started. Runs with the
+// same label are added up.
+type Command struct {
+	Label string     `json:"label"`
+	Count int        `json:"count"`
+	Wall  float64    `json:"wall_ms"`
+	Stat  model.Stat `json:"stat"`
+	procs []int
+}
+
+type Download struct {
+	Step    string `json:"step"`
+	Command string `json:"command"`
+	Process string `json:"process"`
+	Host    string `json:"host"`
+	RX      uint64 `json:"rx"`
+}
+
+type Usage struct {
+	Label string  `json:"label"`
+	CPU   float64 `json:"cpu_ms"`
+	RX    uint64  `json:"rx"`
+}
+
+type Report struct {
+	JobID      string           `json:"job_id"`
+	JobName    string           `json:"job_name"`
+	Attributed float64          `json:"attributed_cpu_share"`
+	Steps      []Step           `json:"steps"`
+	Downloads  []Download       `json:"downloads"`
+	Untagged   []Usage          `json:"unattributed"`
+	Recording  *model.Recording `json:"recording"`
+}
+
+// label classifies one interval.
+func (t *Time) label(s model.Slice, ms float64) {
+	limit := uint64(ms * 1000 * 0.3)
+	cpu, runq, io, rx := s[0], s[1], s[2], s[3]
+	switch {
+	case runq >= limit && runq > cpu:
+		t.CPUWait += ms
+	case cpu >= limit:
+		t.CPU += ms
+	case io >= limit:
+		t.Disk += ms
+	case rx >= 32<<10:
+		t.Net += ms
+	default:
+		t.Idle += ms
+	}
+}
+
+var wrappers = map[string]bool{"sudo": true, "env": true, "timeout": true, "nice": true, "time": true, "xvfb-run": true, "bash (step script)": true, "sh (step script)": true}
+
+func Build(rec *model.Recording, job *steps.Job, jobID string) *Report {
+	r := &Report{JobID: jobID, Recording: rec}
+	if job != nil {
+		r.JobName = job.Name
+	}
+	kids := make([][]int, len(rec.Procs))
+	for i, p := range rec.Procs {
+		if p.Parent >= 0 {
+			kids[p.Parent] = append(kids[p.Parent], i)
+		}
+	}
+	type owner struct{ step, cmd string }
+	owners := map[int]owner{}
+
+	for _, s := range steps.Match(rec, job) {
+		st := Step{Step: s}
+		var roots []int
+		var cpuUS uint64
+		for _, ti := range s.Tags {
+			t := rec.Tags[ti]
+			st.Stat.Add(t.Stat)
+			roots = append(roots, t.Root)
+			left := t.End - t.Start
+			for _, sl := range t.Slices {
+				if left <= 0 {
+					break // only background processes from here on
+				}
+				ms := min(left, rec.SliceMS)
+				left -= rec.SliceMS
+				st.Time.label(sl, ms)
+				cpuUS += sl[0]
+				if sl[3] > 0 {
+					st.NetActive += ms
+				}
+			}
+		}
+		if w := st.End - st.Start; w > 0 {
+			st.Cores = float64(cpuUS) / 1000 / w
+		}
+		st.Commands = commands(rec, kids, roots)
+		for _, root := range roots {
+			owners[root] = owner{s.Name, rec.Procs[root].Label}
+			walk(kids, root, func(i int) { owners[i] = owner{s.Name, rec.Procs[root].Label} })
+		}
+		for _, c := range st.Commands {
+			for _, i := range c.procs {
+				owners[i] = owner{s.Name, c.Label}
+			}
+		}
+		r.Steps = append(r.Steps, st)
+	}
+
+	down := map[Download]uint64{}
+	for _, c := range rec.Conns {
+		if c.RX == 0 {
+			continue
+		}
+		o, ok := owners[c.Proc]
+		if !ok {
+			o = owner{"(unattributed)", ""}
+		}
+		down[Download{Step: o.step, Command: o.cmd, Process: rec.Procs[c.Proc].Label, Host: c.Host}] += c.RX
+	}
+	for d, n := range down {
+		d.RX = n
+		r.Downloads = append(r.Downloads, d)
+	}
+	sort.Slice(r.Downloads, func(i, j int) bool {
+		a, b := r.Downloads[i], r.Downloads[j]
+		if a.RX != b.RX {
+			return a.RX > b.RX
+		}
+		return a.Step+a.Process+a.Host < b.Step+b.Process+b.Host
+	})
+
+	var tagged uint64
+	for _, t := range rec.Tags {
+		tagged += t.Stat.CPU
+	}
+	if all := tagged + rec.Untagged.CPU; all > 0 {
+		r.Attributed = float64(tagged) / float64(all)
+	}
+	un := map[string]*Usage{}
+	for _, p := range rec.Procs {
+		if p.Tag != 0 {
+			continue
+		}
+		u := un[p.Label]
+		if u == nil {
+			u = &Usage{Label: p.Label}
+			un[p.Label] = u
+		}
+		u.CPU += float64(p.Stat.CPU) / 1e6
+		u.RX += p.Stat.RX
+	}
+	for _, u := range un {
+		if u.CPU >= 10 || u.RX >= 1<<20 {
+			r.Untagged = append(r.Untagged, *u)
+		}
+	}
+	sort.Slice(r.Untagged, func(i, j int) bool { return r.Untagged[i].CPU > r.Untagged[j].CPU })
+	return r
+}
+
+func walk(kids [][]int, i int, f func(int)) {
+	for _, k := range kids[i] {
+		f(k)
+		walk(kids, k, f)
+	}
+}
+
+// commands looks through the step's shell and wrappers such as sudo to find
+// what the step actually ran.
+func commands(rec *model.Recording, kids [][]int, roots []int) []Command {
+	byLabel := map[string]*Command{}
+	var out []*Command
+	var visit func(i int)
+	visit = func(i int) {
+		p := rec.Procs[i]
+		if wrappers[p.Label] {
+			for _, k := range kids[i] {
+				visit(k)
+			}
+			return
+		}
+		c := byLabel[p.Label]
+		if c == nil {
+			c = &Command{Label: p.Label}
+			byLabel[p.Label] = c
+			out = append(out, c)
+		}
+		c.Count++
+		c.Wall += p.End - p.Start
+		add := func(j int) {
+			c.Stat.Add(rec.Procs[j].Stat)
+			c.procs = append(c.procs, j)
+		}
+		add(i)
+		walk(kids, i, add)
+	}
+	for _, r := range roots {
+		visit(r)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Wall > out[j].Wall })
+	res := make([]Command, len(out))
+	for i, c := range out {
+		res[i] = *c
+	}
+	return res
+}
+
+func (r *Report) Markdown() string {
+	var b strings.Builder
+	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	rec := r.Recording
+	title := "CI profile"
+	if r.JobName != "" {
+		title += ": " + cell(r.JobName)
+	}
+	p("## %s\n", title)
+
+	p("### Steps\n")
+	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Disk | Network | Idle / other | Downloaded | Active rate |", rec.CPUs)
+	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
+	for _, s := range r.Steps {
+		w := s.End - s.Start
+		pct := func(x float64) string {
+			if w <= 0 || x/w < 0.005 {
+				return "–"
+			}
+			return fmt.Sprintf("%.0f%%", 100*x/w)
+		}
+		name := cell(s.Name)
+		if s.Match == "estimated" {
+			name += " *(estimated)*"
+		}
+		rate := "–"
+		if s.NetActive > 0 && s.Stat.RX >= 1<<20 {
+			rate = size(float64(s.Stat.RX)/(s.NetActive/1000)) + "/s"
+		}
+		p("| %s | %s | %.1f | %s | %s | %s | %s | %s | %s | %s |", name, dur(w), s.Cores,
+			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), rate)
+	}
+
+	type row struct {
+		step string
+		c    Command
+	}
+	var rows []row
+	for _, s := range r.Steps {
+		for _, c := range s.Commands {
+			if c.Wall >= 500 || c.Stat.RX >= 1<<20 {
+				rows = append(rows, row{s.Name, c})
+			}
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
+	if len(rows) > 0 {
+		p("\n### Longest commands\n\nEach includes everything it started.\n")
+		p("| Command | Step | Runs | Time | CPU time | Disk wait | Downloaded |\n|---|---|--:|--:|--:|--:|--:|")
+		for _, x := range rows[:min(15, len(rows))] {
+			p("| `%s` | %s | %d | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
+				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6), size(float64(x.c.Stat.RX)))
+		}
+	}
+
+	if len(r.Downloads) > 0 {
+		p("\n### Downloads\n")
+		p("| Size | From | Process | Command | Step |\n|--:|---|---|---|---|")
+		for _, d := range r.Downloads[:min(15, len(r.Downloads))] {
+			cmd := "–"
+			if d.Command != "" {
+				cmd = "`" + d.Command + "`"
+			}
+			p("| %s | %s | `%s` | %s | %s |", size(float64(d.RX)), cell(d.Host), d.Process, cmd, cell(d.Step))
+		}
+	}
+	r.timeline(p)
+
+	p("\n<details><summary>Data quality</summary>\n")
+	p("- %.1f%% of the job's CPU time was matched to a step's processes.", 100*r.Attributed)
+	if len(r.Untagged) > 0 {
+		var l []string
+		for _, u := range r.Untagged[:min(6, len(r.Untagged))] {
+			l = append(l, fmt.Sprintf("`%s` %s", u.Label, dur(u.CPU)))
+		}
+		p("- Not matched, CPU time: %s. Containers and image builds are here, because the Docker daemon starts them.", strings.Join(l, ", "))
+	}
+	p("- The profiler used %s of CPU over %s.", dur(float64(rec.AgentCPU)/1e6), dur(rec.Duration))
+	if l := rec.Lost; l != (model.Lost{}) {
+		p("- **Incomplete:** lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
+	}
+	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
+	p("- Downloads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
+	p("\n</details>")
+	return b.String()
+}
+
+func (r *Report) timeline(p func(string, ...any)) {
+	rec := r.Recording
+	type bar struct {
+		step       int
+		name       string
+		start, end float64
+	}
+	var bars []bar
+	for si, s := range r.Steps {
+		for _, c := range s.Commands {
+			// Only the command itself, not its descendants.
+			for _, i := range c.procs {
+				if q := rec.Procs[i]; q.Label == c.Label && q.End-q.Start >= 1000 && (q.Parent < 0 || rec.Procs[q.Parent].Label != c.Label) {
+					bars = append(bars, bar{si, c.Label, q.Start, q.End})
+				}
+			}
+		}
+	}
+	if len(bars) == 0 {
+		return
+	}
+	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })
+	bars = bars[:min(25, len(bars))]
+	sort.SliceStable(bars, func(i, j int) bool {
+		if bars[i].step != bars[j].step {
+			return bars[i].step < bars[j].step
+		}
+		return bars[i].start < bars[j].start
+	})
+	clean := strings.NewReplacer(":", " ", ";", " ", "#", " ", ",", " ", "`", "", "\n", " ").Replace
+	p("\n### Timeline\n\n```mermaid\ngantt\n    dateFormat x\n    axisFormat %%M:%%S")
+	last := -1
+	for _, x := range bars {
+		if x.step != last {
+			name := []rune(clean(r.Steps[x.step].Name))
+			p("    section %s", string(name[:min(30, len(name))]))
+			last = x.step
+		}
+		p("    %s (%s) :%.0f, %.0f", clean(x.name), dur(x.end-x.start), x.start, x.end)
+	}
+	p("```")
+}
+
+func cell(s string) string {
+	return strings.NewReplacer("|", "\\|", "\n", " ", "<", "&lt;", "`", "'").Replace(s)
+}
+
+func dur(ms float64) string {
+	switch {
+	case ms < 1000:
+		return fmt.Sprintf("%.0f ms", ms)
+	case ms < 60000:
+		return fmt.Sprintf("%.1f s", ms/1000)
+	}
+	return fmt.Sprintf("%dm %02ds", int(ms/60000), int(ms/1000)%60)
+}
+
+func size(b float64) string {
+	switch {
+	case b < 1000:
+		return fmt.Sprintf("%.0f B", b)
+	case b < 1e6:
+		return fmt.Sprintf("%.0f kB", b/1e3)
+	case b < 1e9:
+		return fmt.Sprintf("%.1f MB", b/1e6)
+	}
+	return fmt.Sprintf("%.2f GB", b/1e9)
+}

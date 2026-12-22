@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+
+	"github.com/brennerm/ci-profiler/internal/collect"
+	"github.com/brennerm/ci-profiler/internal/model"
+	"github.com/brennerm/ci-profiler/internal/report"
+	"github.com/brennerm/ci-profiler/internal/steps"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fail(fmt.Errorf("usage: agent record|report [flags]"))
+	}
+	switch os.Args[1] {
+	case "record":
+		fail(record(os.Args[2:]))
+	case "report":
+		fail(makeReport(os.Args[2:]))
+	default:
+		fail(fmt.Errorf("unknown command %q", os.Args[1]))
+	}
+}
+
+func fail(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func record(args []string) error {
+	fs := flag.NewFlagSet("record", flag.ExitOnError)
+	out := fs.String("out", "recording.json", "where to write the recording")
+	ready := fs.String("ready", "", "file that gets this process's PID once recording has started")
+	worker := fs.Int("worker-pid", 0, "PID of the runner's worker (default: find it)")
+	_ = fs.Parse(args)
+
+	if *worker == 0 {
+		pid, err := collect.FindWorker("Runner.Worker")
+		if err != nil {
+			return err
+		}
+		*worker = pid
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	// The terminal or parent step going away must not end the recording.
+	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+
+	rec, err := collect.Record(ctx, *worker, func() error {
+		if *ready == "" {
+			return nil
+		}
+		return writeFile(*ready, []byte(strconv.Itoa(os.Getpid())))
+	})
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return writeFile(*out, b)
+}
+
+// writeFile writes to a new file and renames it, so a reader never sees half.
+func writeFile(name string, b []byte) error {
+	tmp := name + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, name)
+}
+
+func makeReport(args []string) error {
+	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	in := fs.String("in", "recording.json", "recording to read")
+	stepsFile := fs.String("steps", "", "job from GitHub's API (optional)")
+	jobID := fs.String("job-id", "", "job ID")
+	md := fs.String("md", "", "where to write the Markdown summary")
+	out := fs.String("json", "", "where to write the full report")
+	_ = fs.Parse(args)
+
+	b, err := os.ReadFile(*in)
+	if err != nil {
+		return err
+	}
+	var rec model.Recording
+	if err := json.Unmarshal(b, &rec); err != nil {
+		return err
+	}
+	var job *steps.Job
+	if *stepsFile != "" {
+		b, err := os.ReadFile(*stepsFile)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &job); err != nil {
+			return err
+		}
+	}
+	rep := report.Build(&rec, job, *jobID)
+	if *out != "" {
+		b, err := json.Marshal(rep)
+		if err != nil {
+			return err
+		}
+		if err := writeFile(*out, b); err != nil {
+			return err
+		}
+	}
+	text := rep.Markdown()
+	if *md == "" {
+		fmt.Print(text)
+		return nil
+	}
+	return writeFile(*md, []byte(text))
+}

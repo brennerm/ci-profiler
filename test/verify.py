@@ -1,0 +1,47 @@
+"""Checks the reports of the jobs in test.yml. Usage: verify.py DIR EXPECTED_REPORTS"""
+import glob, json, os, sys
+
+EXPECT = {  # process name → step it must belong to
+    "burn-named": "Named step", "burn-run-1": "Run test/burn.sh run-1 2", "burn-run-2": "Run test/burn.sh run-2 2",
+    "burn-composite-a": "Run ./test/composite", "burn-composite-b": "Run ./test/composite",
+    "burn-js-main": "Run ./test/js-action", "burn-js-post": "Post Run ./test/js-action",
+    "burn-background": "Background process",
+}
+SIZE = 50_000_000
+failed = 0
+reports = [json.load(open(f)) for f in glob.glob(f"{sys.argv[1]}/**/report.json", recursive=True)]
+
+
+def check(name, ok, detail=""):
+    global failed
+    failed += not ok
+    print("  " + ("ok    " if ok else "FAIL  ") + name, detail)
+
+
+for r in reports:
+    rec = r["recording"]
+    print(f"\n{r['job_name']} (job {r['job_id']}, kernel {rec['kernel']}, {rec['cpus']} CPUs)")
+    steps_of_tag = {rec["tags"][t]["id"]: s for s in r["steps"] for t in s["tags"]}
+    right = total = 0
+    for name, want in EXPECT.items():
+        found = [p for p in rec["procs"] if p["label"] == name]
+        got = {steps_of_tag[p["tag"]]["name"] if p["tag"] in steps_of_tag else "(none)" for p in found}
+        cpu = sum(p["stat"]["cpu_ns"] for p in found)
+        total += cpu
+        right += cpu if got == {want} else 0
+        check(name, got == {want}, "" if got == {want} else f"in {got}, want {want}")
+    check("known CPU time in the right step ≥ 95%", total and right / total >= 0.95, f"{100 * right / max(total, 1):.1f}%")
+    dl = [s for s in r["steps"] if s["name"] == "Download"]
+    rx = dl[0]["stat"]["rx"] if dl else 0
+    check("downloaded bytes within 3%", SIZE <= rx <= SIZE * 1.03, f"{100 * (rx / SIZE - 1):+.2f}%")
+    check("host name", any(d["host"] == "speed.cloudflare.com" for d in r["downloads"]), [d["host"] for d in r["downloads"]][:5])
+    check("nothing lost", not any(rec["lost"].values()), rec["lost"])
+    check("no secret", "hunter2" not in json.dumps(r))
+    print("  steps:", [(s["name"], s["key"], s["match"], round((s["end_ms"] - s["start_ms"]) / 1000, 1)) for s in r["steps"]])
+    print(f"  matched CPU overall: {100 * r['attributed_cpu_share']:.1f}%; not matched:", [(u["label"], round(u["cpu_ms"])) for u in r["unattributed"] or []][:12])
+
+print()
+check("one report per job", len(reports) == int(sys.argv[2]), len(reports))
+check("job IDs are distinct", len({r["job_id"] for r in reports}) == len(reports))
+check("job names are distinct", len({r["job_name"] for r in reports}) == len(reports))
+sys.exit(1 if failed else 0)

@@ -1,0 +1,6 @@
+name: Composite test action
+runs:
+  using: composite
+  steps:
+    - { run: "test/burn.sh composite-a 1", shell: bash }
+    - { run: "test/burn.sh composite-b 1", shell: bash }

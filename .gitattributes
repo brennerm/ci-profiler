@@ -1,0 +1,2 @@
+dist/** linguist-generated
+internal/collect/bpf_* linguist-generated
