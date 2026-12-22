@@ -83,7 +83,7 @@ func (t *Time) label(s model.Slice, ms float64) {
 
 var wrappers = map[string]bool{"sudo": true, "env": true, "timeout": true, "nice": true, "time": true, "xvfb-run": true, "bash (step script)": true, "sh (step script)": true}
 
-func Build(rec *model.Recording, job *steps.Job, jobID string) *Report {
+func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 	r := &Report{JobID: jobID, Recording: rec}
 	if job != nil {
 		r.JobName = job.Name
@@ -97,10 +97,10 @@ func Build(rec *model.Recording, job *steps.Job, jobID string) *Report {
 	type owner struct{ step, cmd string }
 	owners := map[int]owner{}
 
-	for _, s := range steps.Match(rec, job) {
+	for _, s := range steps.Match(rec, job, self) {
 		st := Step{Step: s}
 		var roots []int
-		var cpuUS uint64
+		var cpuUS float64
 		for _, ti := range s.Tags {
 			t := rec.Tags[ti]
 			st.Stat.Add(t.Stat)
@@ -113,14 +113,14 @@ func Build(rec *model.Recording, job *steps.Job, jobID string) *Report {
 				ms := min(left, rec.SliceMS)
 				left -= rec.SliceMS
 				st.Time.label(sl, ms)
-				cpuUS += sl[0]
+				cpuUS += float64(sl[0]) * ms / rec.SliceMS // a cut-off interval counts in part
 				if sl[3] > 0 {
 					st.NetActive += ms
 				}
 			}
 		}
 		if w := st.End - st.Start; w > 0 {
-			st.Cores = float64(cpuUS) / 1000 / w
+			st.Cores = cpuUS / 1000 / w
 		}
 		st.Commands = commands(rec, kids, roots)
 		for _, root := range roots {

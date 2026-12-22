@@ -28,8 +28,18 @@ jobs:
         with: { name: agent, path: bin }
       - run: chmod +x bin/*
       - run: sudo env "PATH=$PATH" python3 test/integration.py bin/agent-linux-amd64
-      - if: ${{ !cancelled() }}
-        run: sudo python3 test/overhead.py bin/agent-linux-amd64 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  overhead:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: agent, path: bin }
+      - run: chmod +x bin/*
+      - run: sudo python3 test/overhead.py bin/agent-linux-amd64 | tee -a "$GITHUB_STEP_SUMMARY"
 
   profile:
     needs: build

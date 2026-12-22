@@ -67,7 +67,7 @@ func TestMatch(t *testing.T) {
 			job(t, "Set up job|-5|-1", "Run brennerm/ci-profiler@v1|-1|0", "Run actions/checkout@v5|0.05|0.3", "Run a|0.3|0.35", "Run b|0.38|0.45", "Post Run actions/checkout@v5|0.5|0.55"),
 			"Run actions/checkout@v5:1:exact, Run a:1:exact, Run b:1:exact, Post Run actions/checkout@v5:1:exact"},
 		{"composite action, then its neighbour",
-			rec("__self|1|2", "__self|2|5", "__run|6|9"),
+			rec("__self_2|1|2", "__self_2|2|5", "__run|6|9"),
 			job(t, "Run ./composite|1|5", "Test|6|9"),
 			"Run ./composite:2:exact, Test:1:exact"},
 		{"main and post of the last action share a key",
@@ -77,9 +77,21 @@ func TestMatch(t *testing.T) {
 		{"unreadable environment", rec("__run|1|4", "?|5|6", "__run_3|7|9"),
 			job(t, "A|1|4", "B|5|6", "C|7|9"),
 			"A:1:exact, B:1:estimated, C:1:exact"},
+		{"the profiler's own post step",
+			rec("my-step|0.2|2.2", "__run|2.3|4.3", "__run_2|4.4|6.4", "__self|6.5|7"),
+			job(t, "Run actions/download-artifact@v7|-2|-1", "Run ./|-1|0.1", "Named|0.2|2.2", "Run a|2.3|4.3", "Run b|4.4|6.4"),
+			"Named:1:exact, Run a:1:exact, Run b:1:exact"},
+		{"setup steps end in the same second",
+			rec("my-step|0.06|2", "__run|2.1|4"),
+			job(t, "Run actions/checkout@v7|-0.3|-0.2", "Run actions/download-artifact@v7|-0.2|-0.1", "Run ./|-0.1|0.05", "Named|0.06|2", "Run a|2.1|4"),
+			"Named:1:exact, Run a:1:exact"},
+		{"a step the API doesn't list yet",
+			rec("my-step|0.2|2.2", "__run|2.3|4.3", "__run_2|4.4|6.4", "__a_b|6.5|7"),
+			job(t, "Run actions/download-artifact@v7|-2|-1", "Run ./|-1|0.1", "Named|0.2|2.2", "Run a|2.3|4.3", "Run b|4.4|6.4"),
+			"Named:1:exact, Run a:1:exact, Run b:1:exact, __a_b:1:key"},
 		{"no API data", rec("__run|1|4", "|4|4.1", "named|5|6"), nil, "__run:1:key, named:1:key"},
 	} {
-		if got := names(Match(c.rec, c.job)); got != c.want {
+		if got := names(Match(c.rec, c.job, "__self")); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
 		}
 	}

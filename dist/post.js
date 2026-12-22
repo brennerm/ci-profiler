@@ -106265,7 +106265,7 @@ guard(async () => {
   if (!import_node_fs3.default.existsSync(file("recording.json")))
     throw new Error(`the agent wrote no recording. ${read("agent.log").slice(0, 4e3)}`);
   const id = input("job-id");
-  const args = ["report", "-in", file("recording.json"), "-job-id", id, "-md", file("summary.md"), "-json", file("report.json")];
+  const args = ["report", "-in", file("recording.json"), "-job-id", id, "-self", process.env.GITHUB_ACTION, "-md", file("summary.md"), "-json", file("report.json")];
   try {
     const { name, steps } = await fetchJob(id);
     import_node_fs3.default.writeFileSync(file("job.json"), JSON.stringify({ name, steps }));

@@ -38,7 +38,7 @@ func TestBuild(t *testing.T) {
 		Untagged: model.Stat{CPU: 1e9},
 		Conns:    []model.Conn{{Proc: 2, Host: "registry.npmjs.org", RX: 6e6}, {Proc: 3, Host: "cdn.example.com", RX: 2e6}},
 	}
-	r := Build(rec, nil, "42")
+	r := Build(rec, nil, "42", "")
 	if len(r.Steps) != 1 || len(r.Steps[0].Commands) != 1 {
 		t.Fatalf("steps: %+v", r.Steps)
 	}

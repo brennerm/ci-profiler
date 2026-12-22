@@ -5,11 +5,11 @@ comparing separate jobs would only measure noise. Needs root.
 """
 import os, signal, statistics, subprocess, sys, tempfile, time
 
-AGENT, ROUNDS = os.path.abspath(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 7
+AGENT, ROUNDS = os.path.abspath(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 5
 WORK = {
     "process starts (worst case)": "for i in $(seq 1500); do /bin/true; done",
     "context switches (worst case)": "python3 -c \"import os\nr,w=os.pipe();a,b=os.pipe()\nif os.fork()==0:\n  for _ in range(60000): os.read(r,1);os.write(b,b'x')\n  os._exit(0)\nfor _ in range(60000): os.write(w,b'x');os.read(a,1)\"",
-    "parallel compile": "d=$(mktemp -d); for i in $(seq 40); do echo '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>' > $d/$i.c; seq 400 | sed 's/.*/int f&(int a){return a*&+printf(\"%d\",a);}/' >> $d/$i.c; done; ls $d/*.c | xargs -P $(nproc) -I{} cc -O2 -c {} -o {}.o; rm -r $d",
+    "parallel compile": "d=$(mktemp -d); for i in $(seq 16); do echo '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>' > $d/$i.c; seq 400 | sed 's/.*/int f&(int a){return a*&+printf(\"%d\",a);}/' >> $d/$i.c; done; ls $d/*.c | xargs -P $(nproc) -I{} cc -O2 -c {} -o {}.o; rm -r $d",
 }
 tmp = tempfile.mkdtemp()
 times = {(w, on): [] for w in WORK for on in (0, 1)}

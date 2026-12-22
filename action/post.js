@@ -32,7 +32,7 @@ guard(async () => {
 		throw new Error(`the agent wrote no recording. ${read('agent.log').slice(0, 4000)}`);
 
 	const id = input('job-id');
-	const args = ['report', '-in', file('recording.json'), '-job-id', id, '-md', file('summary.md'), '-json', file('report.json')];
+	const args = ['report', '-in', file('recording.json'), '-job-id', id, '-self', process.env.GITHUB_ACTION, '-md', file('summary.md'), '-json', file('report.json')];
 	try {
 		const { name, steps } = await fetchJob(id);
 		fs.writeFileSync(file('job.json'), JSON.stringify({ name, steps }));

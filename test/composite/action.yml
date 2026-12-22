@@ -1,4 +1,5 @@
 name: Composite test action
+description: Burns CPU in two inner steps
 runs:
   using: composite
   steps:
