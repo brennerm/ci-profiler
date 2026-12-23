@@ -117,6 +117,38 @@
       ],
       "transformations": [
         {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "from_ms",
+                "destinationType": "number"
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "alias": "Started",
+            "binary": {
+              "left": {
+                "matcher": {
+                  "id": "byName",
+                  "options": "from_ms"
+                }
+              },
+              "operator": "+",
+              "right": {
+                "fixed": "1000"
+              }
+            },
+            "replaceFields": false
+          }
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
@@ -124,16 +156,17 @@
               "Value": true
             },
             "indexByName": {
-              "repository": 0,
-              "workflow": 1,
-              "branch": 2,
-              "run_id": 3,
-              "run_attempt": 4,
-              "job_name": 5,
-              "job_id": 6,
-              "from_ms": 7,
-              "to_ms": 8,
-              "run_url": 9
+              "Started": 0,
+              "repository": 1,
+              "workflow": 2,
+              "branch": 3,
+              "run_id": 4,
+              "run_attempt": 5,
+              "job_name": 6,
+              "job_id": 7,
+              "from_ms": 8,
+              "to_ms": 9,
+              "run_url": 10
             },
             "renameByName": {}
           }
@@ -142,6 +175,26 @@
       "fieldConfig": {
         "defaults": {},
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Started"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm:ss"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -235,7 +288,7 @@
                 "value": [
                   {
                     "title": "Open this job",
-                    "url": "/d/ci-job?${project:queryparam}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
+                    "url": "/d/ci-job?${project:queryparam}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms.numeric}&to=${__data.fields.to_ms}"
                   }
                 ]
               }
@@ -260,7 +313,7 @@
                 "value": [
                   {
                     "title": "Open this job",
-                    "url": "/d/ci-job?${project:queryparam}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
+                    "url": "/d/ci-job?${project:queryparam}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms.numeric}&to=${__data.fields.to_ms}"
                   }
                 ]
               }
@@ -282,7 +335,13 @@
       },
       "options": {
         "showHeader": true,
-        "cellHeight": "sm"
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Started",
+            "desc": true
+          }
+        ]
       }
     },
     {
