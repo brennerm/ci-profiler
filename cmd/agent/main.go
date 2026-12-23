@@ -110,6 +110,7 @@ func makeReport(args []string) error {
 		}
 	}
 	rep := report.Build(&rec, job, *jobID, *self)
+	rep.Run = report.RunFromEnv(os.Getenv)
 	if *out != "" {
 		b, err := json.Marshal(rep)
 		if err != nil {

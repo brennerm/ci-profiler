@@ -5,7 +5,7 @@ RUN := $(DOCKER) -u $(shell id -u):$(shell id -g) -e HOME=/tmp $(IMAGE) sh -ec
 # Real eBPF: root, and the host's processes and cgroups.
 ROOT := $(DOCKER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(IMAGE) sh -ec
 
-.PHONY: image generate check build action test overhead
+.PHONY: image generate check build action test overhead viz viz-load viz-stop
 image:
 	mkdir -p $(CACHE)
 	docker build -t $(IMAGE) -f Dockerfile.dev .
@@ -21,3 +21,13 @@ test: check build
 	$(ROOT) 'python3 test/integration.py bin/agent-linux-amd64'
 overhead: build
 	$(ROOT) 'python3 test/overhead.py bin/agent-linux-amd64'
+
+# Grafana, Tempo and Prometheus on this machine: http://localhost:3000/d/ci-job
+# GRAFANA_BIND=0.0.0.0 in viz/.env opens Grafana to the local network, without a login.
+viz:
+	docker compose -f viz/compose.yml up -d --wait
+# make viz-load REPORTS=path/to/reports
+viz-load:
+	python3 viz/load.py $(REPORTS)
+viz-stop: # keeps the data; add -v to docker compose down to delete it
+	docker compose -f viz/compose.yml down

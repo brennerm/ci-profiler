@@ -1,0 +1,42 @@
+# Local viewer for profiles. Ports are only open on this machine,
+# except Grafana's if GRAFANA_BIND is set.
+name: ci-profiler-viz
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-otlp-receiver
+      - --storage.tsdb.retention.time=90d
+      # Steps are short: don't carry their last value on for 5 minutes.
+      - --query.lookback-delta=1s
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports: ['127.0.0.1:9090:9090']
+  tempo:
+    image: grafana/tempo:2.10.11
+    user: root # the new volume belongs to root
+    command: [-config.file=/etc/tempo.yml]
+    volumes:
+      - ./tempo.yml:/etc/tempo.yml:ro
+      - tempo:/var/tempo
+    ports: ['127.0.0.1:3200:3200', '127.0.0.1:4318:4318']
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      # Viewing and exploring need no login. To save changes, sign in as admin / admin.
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_VIEWERS_CAN_EDIT: 'true'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
+    healthcheck: { test: curl -sf http://localhost:3000/api/health, interval: 2s, retries: 30 }
+    volumes:
+      - grafana:/var/lib/grafana # keeps the Drilldown plugins it downloads
+      - ./grafana/datasources.yml:/etc/grafana/provisioning/datasources/all.yml:ro
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/all.yml:ro
+      - ./grafana/job.json:/dashboards/job.json:ro
+    ports: ['${GRAFANA_BIND:-127.0.0.1}:3000:3000']
+volumes: { prometheus: {}, tempo: {}, grafana: {} }

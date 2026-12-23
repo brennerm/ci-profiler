@@ -329,9 +329,6 @@ func (r *recorder) sample() {
 		}
 	}
 	for _, t := range r.tags {
-		if t.stopped && t.End+1000 < r.ms(now) {
-			continue
-		}
 		var s bpfStat
 		if r.objs.Tags.Lookup(uint32(t.ID), &s) != nil {
 			continue
@@ -368,6 +365,10 @@ func (r *recorder) finish(rec *model.Recording, end uint64) (*model.Recording, e
 		}
 		if !t.stopped {
 			t.End = rec.Duration
+		}
+		// Every tag is sampled to the end, for background processes. Most have none.
+		for n := len(t.Slices); n > 0 && t.Slices[n-1] == (model.Slice{}); n-- {
+			t.Slices = t.Slices[:n-1]
 		}
 		rec.Tags = append(rec.Tags, t.Tag)
 	}

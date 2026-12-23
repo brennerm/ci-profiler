@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Loads report.json files into the local Tempo and Prometheus.
+
+Usage: load.py FILE_OR_DIRECTORY...
+Loading a report again is harmless: trace IDs and timestamps stay the same.
+"""
+import datetime, hashlib, json, pathlib, sys, time, urllib.error, urllib.parse, urllib.request
+
+TEMPO, PROM, GRAFANA = "http://localhost:4318/v1/traces", "http://localhost:9090/api/v1/otlp/v1/metrics", "http://localhost:3000"
+MIN_SPAN_MS = 5  # shorter processes are only counted, to keep traces readable
+
+# Labels of ci_job_info, which has one series per job. The samples only have the job ID.
+RUN_LABELS = {"repository": "repository", "workflow": "workflow", "run_id": "id", "run_attempt": "attempt", "branch": "branch", "run_url": "url"}
+
+
+def post(url, body):
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            answer = r.read()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"{url}: HTTP {e.code}: {e.read().decode()[:500]}")
+    except urllib.error.URLError as e:
+        sys.exit(f"{url}: {e.reason}. Is the stack running? (make viz)")
+    if answer.strip().startswith(b"{") and json.loads(answer).get("partialSuccess"):
+        sys.exit(f"{url}: {answer.decode()[:500]}")
+
+
+def attrs(d):
+    def value(v):
+        if isinstance(v, bool):
+            return {"boolValue": v}
+        if isinstance(v, int):
+            return {"intValue": str(v)}
+        return {"doubleValue": v} if isinstance(v, float) else {"stringValue": v}
+    return [{"key": k, "value": value(v)} for k, v in d.items() if v is not None]
+
+
+def usage(s):
+    return {"cpu.seconds": s["cpu_ns"] / 1e9, "cpu.wait_seconds": s["runq_ns"] / 1e9, "disk.wait_seconds": s["disk_wait_ns"] / 1e9,
+            "network.received_bytes": s["rx"], "network.sent_bytes": s["tx"]}
+
+
+def load(path):
+    rep = json.loads(path.read_text())
+    rec, procs = rep["recording"], rep["recording"]["procs"]
+    started = datetime.datetime.fromisoformat(rec["started_at"]).timestamp()
+    t0 = int(started * 1e6) * 1000
+    ns = lambda ms: str(t0 + int(ms * 1e6))
+    job_id = rep["job_id"] or "local-" + datetime.datetime.fromtimestamp(started).strftime("%Y%m%d-%H%M%S")
+    job_name = rep["job_name"] or job_id
+    trace = hashlib.md5(f"ci-profiler/{job_id}".encode()).hexdigest()
+    span_id = lambda name: hashlib.md5(f"{job_id}/{name}".encode()).hexdigest()[:16]
+
+    run = rep.get("run") or {}  # missing in older reports and local tests
+    # OpenTelemetry's names for these. On every span, so that any search can use them.
+    context = {"job.id": job_id, "vcs.repository.name": run.get("repository"), "vcs.ref.head.name": run.get("branch"),
+               "vcs.ref.head.revision": run.get("commit"), "cicd.pipeline.name": run.get("workflow"),
+               "cicd.pipeline.run.id": run.get("id"), "cicd.pipeline.run.attempt": run.get("attempt"), "cicd.pipeline.run.url": run.get("url")}
+
+    # One OTLP "service" per step, because Grafana colours spans by service.
+    services = {}
+
+    def span(service, name, key, parent, start, end, extra, error=False):
+        services.setdefault(service, []).append({
+            "traceId": trace, "spanId": span_id(key), "parentSpanId": parent and span_id(parent), "name": name, "kind": 1,
+            "startTimeUnixNano": ns(start), "endTimeUnixNano": ns(max(end, start + 0.001)), "attributes": attrs(extra),
+            "status": {"code": 2} if error else {}})
+
+    span("job", job_name, "job", "", 0, rec["duration_ms"],
+         {"job.id": job_id, "cpus": rec["cpus"], "kernel": rec["kernel"], "cpu.attributed_share": float(rep["attributed_cpu_share"])})
+
+    hosts = {}
+    for c in rec["conns"] or []:
+        hosts.setdefault(c["proc"], set()).add(c["host"])
+    step_of_tag, points = {}, {k: [] for k in ("cores", "cpu_wait", "disk_wait", "receive")}
+    for i, s in enumerate(rep["steps"]):
+        label = f"{i + 1:02d} {s['name']}"
+        span(label, s["name"], f"step{i}", "job", s["start_ms"], s["end_ms"],
+             {"step.key": s["key"], "step.match": s["match"], "cpu.avg_cores": float(s["avg_cores"]), **usage(s["stat"]),
+              **{"time." + k.removesuffix("_ms"): v / 1000 for k, v in s["time"].items()}})
+        totals = {}  # interval → sums over the step's process trees
+        for ti in s["tags"]:
+            tag = rec["tags"][ti]
+            step_of_tag[tag["id"]] = (i, label)
+            for n, sl in enumerate(tag["slices"] or []):
+                slot = totals.setdefault(int(tag["start_ms"] / rec["slice_ms"]) + n, [0, 0, 0, 0])
+                for k in range(4):
+                    slot[k] += sl[k]
+        # Zeros on both sides, so that the graph starts and ends at the axis.
+        for n in list(totals):
+            totals.setdefault(n - 1, [0, 0, 0, 0]), totals.setdefault(n + 1, [0, 0, 0, 0])
+        labels, width = attrs({"job_id": job_id, "step": label}), rec["slice_ms"] * 1000
+        for n, sl in totals.items():
+            at = ns((n + 1) * rec["slice_ms"])
+            for key, v in zip(points, (sl[0] / width, sl[1] / width, sl[2] / width, sl[3] * 1000 / rec["slice_ms"])):
+                points[key].append({"timeUnixNano": at, "asDouble": v, "attributes": labels})
+
+    shown = lambda p: p["exec"] and p["end_ms"] - p["start_ms"] >= MIN_SPAN_MS
+    hidden = {}
+    for i, p in enumerate(procs):
+        if p["tag"] not in step_of_tag:
+            continue
+        up = p["parent"]
+        while up >= 0 and not (shown(procs[up]) and procs[up]["tag"] == p["tag"]):
+            up = procs[up]["parent"]
+        if not shown(p):
+            if p["exec"]:
+                hidden[up] = hidden.get(up, 0) + 1
+    for i, p in enumerate(procs):
+        if p["tag"] not in step_of_tag or not shown(p):
+            continue
+        step, label = step_of_tag[p["tag"]]
+        up = p["parent"]
+        while up >= 0 and not (shown(procs[up]) and procs[up]["tag"] == p["tag"]):
+            up = procs[up]["parent"]
+        span(label, p["label"], f"proc{i}", f"proc{up}" if up >= 0 else f"step{step}", p["start_ms"], p["end_ms"],
+             {"process.pid": p["pid"], "process.exit_code": p["exit"], **usage(p["stat"]), "hidden_short_children": hidden.get(i),
+              "network.hosts": ", ".join(sorted(hosts[i])) if i in hosts else None}, error=p["exit"] != 0)
+
+    post(TEMPO, {"resourceSpans": [{"resource": {"attributes": attrs({"service.name": k, **context})},
+                                   "scopeSpans": [{"scope": {"name": "ci-profiler"}, "spans": v}]} for k, v in services.items()]})
+    # Constant series that link the job to its trace and time range.
+    first, last = int(started * 1000) - 1000, int(started * 1000 + rec["duration_ms"]) + 1000
+    info = [{"timeUnixNano": ns(ms), "asDouble": 1, "attributes": attrs({"job_id": job_id, "job_name": job_name, "trace_id": trace,
+                                                                                "from_ms": str(first), "to_ms": str(last),
+                                                                                **{k: run.get(v, "") for k, v in RUN_LABELS.items()}})}
+            for ms in range(0, int(rec["duration_ms"]), 500)]
+    metric = lambda name, pts: {"name": name, "gauge": {"dataPoints": sorted(pts, key=lambda p: int(p["timeUnixNano"]))}}
+    post(PROM, {"resourceMetrics": [{"resource": {"attributes": attrs({"service.name": "ci-profiler"})}, "scopeMetrics": [{
+        "scope": {"name": "ci-profiler"}, "metrics": [
+            metric("ci_job_info", info), metric("ci_step_cpu_cores", points["cores"]), metric("ci_step_cpu_waiting_threads", points["cpu_wait"]),
+            metric("ci_step_disk_waiting_threads", points["disk_wait"]), metric("ci_step_receive_bytes_per_second", points["receive"])]}]}]})
+    q = urllib.parse.urlencode({"var-job": job_id, "from": first, "to": last})
+    print(f"{job_name}: {sum(map(len, services.values()))} spans, {sum(map(len, points.values()))} samples\n  {GRAFANA}/d/ci-job?{q}")
+
+
+def wait_ready(url):
+    for _ in range(60):
+        try:
+            return urllib.request.urlopen(url, timeout=2).close()
+        except OSError:  # also HTTP errors: Tempo answers 503 while starting
+            time.sleep(1)
+    sys.exit(f"{url} isn't ready. Is the stack running? (make viz)")
+
+
+files = []
+for a in map(pathlib.Path, sys.argv[1:]):
+    files += sorted(a.rglob("report.json")) if a.is_dir() else [a]
+if not files:
+    sys.exit("usage: load.py FILE_OR_DIRECTORY... (no report.json found)")
+wait_ready("http://localhost:3200/ready")
+wait_ready("http://localhost:9090/-/ready")
+for f in files:
+    load(f)
