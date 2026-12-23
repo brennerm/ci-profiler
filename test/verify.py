@@ -44,7 +44,8 @@ for r in reports:
         by_docker[d["step"], d["process"]] = by_docker.get((d["step"], d["process"]), 0) + d["rx"]
     check("pull by docker run", any(p[:2] == ("Container", "alpine:latest") for p in pulls) and by_docker.get(("Container", "dockerd"), 0) > 3e6, pulls)
     kit = [p for p in pulls if "moby/buildkit" in p[1]]
-    check("pull by an action", len(kit) == 1 and by_docker.get((kit[0][0], "dockerd"), 0) > 50e6, kit)
+    # The action asks for it twice, but only the first time has something to download.
+    check("pull by an action", len({p[0] for p in kit}) == 1 and [p[2] > 0 for p in kit].count(True) == 1 and by_docker.get((kit[0][0], "dockerd"), 0) > 50e6, kit)
     check("base image of a build", by_docker.get(("Buildx", "buildkitd"), 0) > 3e6, by_docker)
     docker_build = [s["stat"]["cpu_ns"] / 1e9 for s in r["steps"] if s["name"] == "Docker build"]
     check("CPU time of a RUN line", docker_build and docker_build[0] > 0.3, docker_build)
