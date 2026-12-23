@@ -26,6 +26,7 @@ type Step struct {
 	Cores     float64    `json:"avg_cores"`
 	Time      Time       `json:"time"`
 	NetActive float64    `json:"network_active_ms"` // any interval with received data
+	Mem       uint64     `json:"mem_peak"`
 	Commands  []Command  `json:"commands"`
 }
 
@@ -36,6 +37,7 @@ type Command struct {
 	Count int        `json:"count"`
 	Wall  float64    `json:"wall_ms"`
 	Stat  model.Stat `json:"stat"`
+	Mem   uint64     `json:"mem_peak"` // of the run that needed most
 	procs []int
 }
 
@@ -55,6 +57,7 @@ type Usage struct {
 
 // Run says which workflow run the job belongs to. All jobs of a run share it.
 type Run struct {
+	Platform   string `json:"platform"`
 	Repository string `json:"repository"`
 	Workflow   string `json:"workflow"`
 	ID         string `json:"id"`
@@ -68,7 +71,7 @@ type Run struct {
 // RunFromEnv reads the variables that GitHub sets for every step.
 func RunFromEnv(env func(string) string) *Run {
 	r := &Run{
-		Repository: env("GITHUB_REPOSITORY"), Workflow: env("GITHUB_WORKFLOW"), ID: env("GITHUB_RUN_ID"), Attempt: env("GITHUB_RUN_ATTEMPT"),
+		Platform: "github", Repository: env("GITHUB_REPOSITORY"), Workflow: env("GITHUB_WORKFLOW"), ID: env("GITHUB_RUN_ID"), Attempt: env("GITHUB_RUN_ATTEMPT"),
 		Event: env("GITHUB_EVENT_NAME"), Branch: env("GITHUB_HEAD_REF"), Commit: env("GITHUB_SHA"),
 	}
 	if r.ID == "" {
@@ -130,10 +133,17 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 		st := Step{Step: s}
 		var roots []int
 		var cpuUS float64
+		mem := map[int]uint64{} // by interval, over all of the step's process trees
 		for _, ti := range s.Tags {
 			t := rec.Tags[ti]
 			st.Stat.Add(t.Stat)
 			roots = append(roots, t.Root)
+			st.Mem = max(st.Mem, rec.Procs[t.Root].TreeMem)
+			for n, sl := range t.Slices {
+				at := int(t.Start/rec.SliceMS) + n
+				mem[at] += sl[4]
+				st.Mem = max(st.Mem, mem[at])
+			}
 			left := t.End - t.Start
 			for _, sl := range t.Slices {
 				if left <= 0 {
@@ -248,6 +258,7 @@ func commands(rec *model.Recording, kids [][]int, roots []int) []Command {
 		}
 		c.Count++
 		c.Wall += p.End - p.Start
+		c.Mem = max(c.Mem, p.TreeMem)
 		add := func(j int) {
 			c.Stat.Add(rec.Procs[j].Stat)
 			c.procs = append(c.procs, j)
@@ -277,8 +288,8 @@ func (r *Report) Markdown() string {
 	p("## %s\n", title)
 
 	p("### Steps\n")
-	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Disk | Network | Idle / other | Downloaded | Active rate |", rec.CPUs)
-	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
+	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Disk | Network | Idle / other | Downloaded | Active rate | Peak memory |", rec.CPUs)
+	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
 	for _, s := range r.Steps {
 		w := s.End - s.Start
 		pct := func(x float64) string {
@@ -295,9 +306,10 @@ func (r *Report) Markdown() string {
 		if s.NetActive > 0 && s.Stat.RX >= 1<<20 {
 			rate = size(float64(s.Stat.RX)/(s.NetActive/1000)) + "/s"
 		}
-		p("| %s | %s | %.1f | %s | %s | %s | %s | %s | %s | %s |", name, dur(w), s.Cores,
-			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), rate)
+		p("| %s | %s | %.1f | %s | %s | %s | %s | %s | %s | %s | %s |", name, dur(w), s.Cores,
+			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), rate, memSize(s.Mem))
 	}
+	r.memory(p)
 
 	type row struct {
 		step string
@@ -314,10 +326,10 @@ func (r *Report) Markdown() string {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
 	if len(rows) > 0 {
 		p("\n### Longest commands\n\nEach includes everything it started.\n")
-		p("| Command | Step | Runs | Time | CPU time | Disk wait | Downloaded |\n|---|---|--:|--:|--:|--:|--:|")
+		p("| Command | Step | Runs | Time | CPU time | Disk wait | Downloaded | Peak memory |\n|---|---|--:|--:|--:|--:|--:|--:|")
 		for _, x := range rows[:min(15, len(rows))] {
-			p("| `%s` | %s | %d | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
-				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6), size(float64(x.c.Stat.RX)))
+			p("| `%s` | %s | %d | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
+				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6), size(float64(x.c.Stat.RX)), memSize(x.c.Mem))
 		}
 	}
 
@@ -353,8 +365,35 @@ func (r *Report) Markdown() string {
 	}
 	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
 	p("- Downloads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
+	p("- Memory of steps and commands is what processes hold themselves, without files. Pages that forked processes share count for each of them.")
 	p("\n</details>")
 	return b.String()
+}
+
+// memory says how full the machine was, and what the kernel killed.
+func (r *Report) memory(p func(string, ...any)) {
+	rec := r.Recording
+	m := rec.Memory
+	if m.Total == 0 {
+		return // recorded before the profiler could do this
+	}
+	p("\nThe whole machine used up to %s of its %s memory, including containers.", size(float64(m.Peak)), size(float64(m.Total)))
+	if float64(m.Peak) > 0.9*float64(m.Total) {
+		p("\n> [!WARNING]\n> Memory was nearly full, which can slow down a job or get processes killed.")
+	}
+	for _, k := range rec.OOMKills {
+		where := "outside the job's steps"
+		if k.Proc >= 0 {
+			for _, s := range r.Steps {
+				for _, t := range s.Tags {
+					if rec.Tags[t].ID == rec.Procs[k.Proc].Tag {
+						where = "in " + cell(s.Name)
+					}
+				}
+			}
+		}
+		p("\n> [!CAUTION]\n> The kernel killed `%s` %s after %s, because memory ran out.", k.Label, where, dur(k.Time))
+	}
 }
 
 func (r *Report) timeline(p func(string, ...any)) {
@@ -412,6 +451,17 @@ func dur(ms float64) string {
 		return fmt.Sprintf("%.1f s", ms/1000)
 	}
 	return fmt.Sprintf("%dm %02ds", int(ms/60000), int(ms/1000)%60)
+}
+
+// memSize hides small amounts, because the kernel's counters aren't that exact.
+func memSize(b uint64) string {
+	if b == 0 {
+		return "–"
+	}
+	if b < 1e6 {
+		return "< 1 MB"
+	}
+	return size(float64(b))
 }
 
 func size(b float64) string {

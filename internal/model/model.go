@@ -40,6 +40,11 @@ type Proc struct {
 	Running bool    `json:"running,omitempty"`
 	Exit    int     `json:"exit"`
 	Stat    Stat    `json:"stat"`
+	// Peak memory in bytes without files: its own, and at one time together with
+	// everything it started. Pages shared after a fork count for each process.
+	Mem     uint64 `json:"mem_peak"`
+	TreeMem uint64 `json:"tree_mem_peak"`
+	OOM     bool   `json:"oom_killed,omitempty"`
 }
 
 // Tag is one direct child of the runner's worker, with everything it started.
@@ -55,8 +60,25 @@ type Tag struct {
 }
 
 // Slice is what a tag did in one sampling interval: CPU, run-queue wait and
-// disk wait in microseconds, then bytes received from other machines.
-type Slice [4]uint64
+// disk wait in microseconds, bytes received from other machines, and the bytes
+// of memory in use at its end.
+type Slice [5]uint64
+
+// Memory is the whole machine's, including containers. Used is what programs
+// can't get: the total without what the kernel calls available.
+type Memory struct {
+	Total   uint64      `json:"total"`
+	Peak    uint64      `json:"peak"`
+	Samples [][2]uint64 `json:"samples"` // milliseconds since the start, bytes used
+}
+
+// OOMKill is a process that the kernel killed because memory ran out, on the
+// machine or in the process's own cgroup.
+type OOMKill struct {
+	Time  float64 `json:"ms"`
+	Label string  `json:"label"`
+	Proc  int     `json:"proc"` // -1: not one of the job's
+}
 
 type Conn struct {
 	Proc  int     `json:"proc"`
@@ -90,6 +112,8 @@ type Recording struct {
 	AgentCPU  uint64            `json:"agent_cpu_ns"`
 	Untagged  Stat              `json:"untagged"`
 	Lost      Lost              `json:"lost"`
+	Memory    Memory            `json:"memory"`
+	OOMKills  []OOMKill         `json:"oom_kills,omitempty"`
 	Tags      []Tag             `json:"tags"`
 	Procs     []Proc            `json:"procs"`
 	Conns     []Conn            `json:"conns"`

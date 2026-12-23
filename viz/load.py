@@ -10,7 +10,7 @@ TEMPO, PROM, GRAFANA = "http://localhost:4318/v1/traces", "http://localhost:9090
 MIN_SPAN_MS = 5  # shorter processes are only counted, to keep traces readable
 
 # Labels of ci_job_info, which has one series per job. The samples only have the job ID.
-RUN_LABELS = {"repository": "repository", "workflow": "workflow", "run_id": "id", "run_attempt": "attempt", "branch": "branch", "run_url": "url"}
+RUN_LABELS = {"platform": "platform", "repository": "repository", "workflow": "workflow", "run_id": "id", "run_attempt": "attempt", "branch": "branch", "run_url": "url"}
 
 
 def post(url, body):
@@ -41,6 +41,10 @@ def usage(s):
             "network.received_bytes": s["rx"], "network.sent_bytes": s["tx"]}
 
 
+def memory(x, key="mem_peak"):  # missing in older reports
+    return {"memory.peak_bytes": x.get(key)}
+
+
 def load(path):
     rep = json.loads(path.read_text())
     rec, procs = rep["recording"], rep["recording"]["procs"]
@@ -53,6 +57,8 @@ def load(path):
     span_id = lambda name: hashlib.md5(f"{job_id}/{name}".encode()).hexdigest()[:16]
 
     run = rep.get("run") or {}  # missing in older reports and local tests
+    run.setdefault("platform", "github")  # so are older ones without it
+    local = "id" not in run
     # OpenTelemetry's names for these. On every span, so that any search can use them.
     context = {"job.id": job_id, "vcs.repository.name": run.get("repository"), "vcs.ref.head.name": run.get("branch"),
                "vcs.ref.head.revision": run.get("commit"), "cicd.pipeline.name": run.get("workflow"),
@@ -73,27 +79,27 @@ def load(path):
     hosts = {}
     for c in rec["conns"] or []:
         hosts.setdefault(c["proc"], set()).add(c["host"])
-    step_of_tag, points = {}, {k: [] for k in ("cores", "cpu_wait", "disk_wait", "receive")}
+    step_of_tag, points = {}, {k: [] for k in ("cores", "cpu_wait", "disk_wait", "receive", "memory")}
     for i, s in enumerate(rep["steps"]):
         label = f"{i + 1:02d} {s['name']}"
         span(label, s["name"], f"step{i}", "job", s["start_ms"], s["end_ms"],
-             {"step.key": s["key"], "step.match": s["match"], "cpu.avg_cores": float(s["avg_cores"]), **usage(s["stat"]),
+             {"step.key": s["key"], "step.match": s["match"], "cpu.avg_cores": float(s["avg_cores"]), **usage(s["stat"]), **memory(s),
               **{"time." + k.removesuffix("_ms"): v / 1000 for k, v in s["time"].items()}})
         totals = {}  # interval → sums over the step's process trees
         for ti in s["tags"]:
             tag = rec["tags"][ti]
             step_of_tag[tag["id"]] = (i, label)
             for n, sl in enumerate(tag["slices"] or []):
-                slot = totals.setdefault(int(tag["start_ms"] / rec["slice_ms"]) + n, [0, 0, 0, 0])
-                for k in range(4):
+                slot = totals.setdefault(int(tag["start_ms"] / rec["slice_ms"]) + n, [0] * 5)
+                for k in range(len(sl)):  # 4 in older reports
                     slot[k] += sl[k]
         # Zeros on both sides, so that the graph starts and ends at the axis.
         for n in list(totals):
-            totals.setdefault(n - 1, [0, 0, 0, 0]), totals.setdefault(n + 1, [0, 0, 0, 0])
+            totals.setdefault(n - 1, [0] * 5), totals.setdefault(n + 1, [0] * 5)
         labels, width = attrs({"job_id": job_id, "step": label}), rec["slice_ms"] * 1000
         for n, sl in totals.items():
             at = ns((n + 1) * rec["slice_ms"])
-            for key, v in zip(points, (sl[0] / width, sl[1] / width, sl[2] / width, sl[3] * 1000 / rec["slice_ms"])):
+            for key, v in zip(points, (sl[0] / width, sl[1] / width, sl[2] / width, sl[3] * 1000 / rec["slice_ms"], sl[4])):
                 points[key].append({"timeUnixNano": at, "asDouble": v, "attributes": labels})
 
     shown = lambda p: p["exec"] and p["end_ms"] - p["start_ms"] >= MIN_SPAN_MS
@@ -115,7 +121,7 @@ def load(path):
         while up >= 0 and not (shown(procs[up]) and procs[up]["tag"] == p["tag"]):
             up = procs[up]["parent"]
         span(label, p["label"], f"proc{i}", f"proc{up}" if up >= 0 else f"step{step}", p["start_ms"], p["end_ms"],
-             {"process.pid": p["pid"], "process.exit_code": p["exit"], **usage(p["stat"]), "hidden_short_children": hidden.get(i),
+             {"process.pid": p["pid"], "process.exit_code": p["exit"], **usage(p["stat"]), **memory(p, "tree_mem_peak"), "oom_killed": p.get("oom_killed"), "hidden_short_children": hidden.get(i),
               "network.hosts": ", ".join(sorted(hosts[i])) if i in hosts else None}, error=p["exit"] != 0)
 
     post(TEMPO, {"resourceSpans": [{"resource": {"attributes": attrs({"service.name": k, **context})},
@@ -128,14 +134,19 @@ def load(path):
             for ms in range(0, int(rec["duration_ms"]), 500)]
     # Totals per run, one sample each at the end of the job. Without a job ID, so that the
     # series stay few and can be compared over time. Local tests belong to no workflow.
-    totals = {k: [] for k in ("ci_job_duration_seconds", "ci_step_duration_seconds", "ci_step_cpu_seconds", "ci_step_received_bytes", "ci_step_time_seconds")}
-    if run:
-        group = {"repository": run["repository"], "workflow": run["workflow"], "job_name": job_name}
+    totals = {k: [] for k in ("ci_job_duration_seconds", "ci_step_duration_seconds", "ci_step_cpu_seconds", "ci_step_received_bytes", "ci_step_time_seconds",
+                              "ci_step_peak_memory_bytes", "ci_job_peak_memory_bytes", "ci_job_total_memory_bytes")}
+    machine = rec.get("memory") or {}
+    if not local:
+        group = {"platform": run["platform"], "repository": run["repository"], "workflow": run["workflow"], "job_name": job_name}
 
         def total(name, value, **labels):
             totals[name].append({"timeUnixNano": ns(rec["duration_ms"]), "asDouble": value, "attributes": attrs({**group, **labels})})
 
         total("ci_job_duration_seconds", rec["duration_ms"] / 1000)
+        if machine:
+            total("ci_job_peak_memory_bytes", machine["peak"])
+            total("ci_job_total_memory_bytes", machine["total"])
         seen = {}
         for s in rep["steps"]:
             seen[s["name"]] = n = seen.get(s["name"], 0) + 1
@@ -143,13 +154,17 @@ def load(path):
             total("ci_step_duration_seconds", (s["end_ms"] - s["start_ms"]) / 1000, step=name)
             total("ci_step_cpu_seconds", s["stat"]["cpu_ns"] / 1e9, step=name)
             total("ci_step_received_bytes", s["stat"]["rx"], step=name)
+            if machine:
+                total("ci_step_peak_memory_bytes", s["mem_peak"], step=name)
             for k, v in s["time"].items():
                 total("ci_step_time_seconds", v / 1000, step=name, activity=k.removesuffix("_ms"))
+    used = [{"timeUnixNano": ns(ms), "asDouble": b, "attributes": attrs({"job_id": job_id})} for ms, b in machine.get("samples", [])]
     metric = lambda name, pts: {"name": name, "gauge": {"dataPoints": sorted(pts, key=lambda p: int(p["timeUnixNano"]))}}
     post(PROM, {"resourceMetrics": [{"resource": {"attributes": attrs({"service.name": "ci-profiler"})}, "scopeMetrics": [{
         "scope": {"name": "ci-profiler"}, "metrics": [
             metric("ci_job_info", info), metric("ci_step_cpu_cores", points["cores"]), metric("ci_step_cpu_waiting_threads", points["cpu_wait"]),
             metric("ci_step_disk_waiting_threads", points["disk_wait"]), metric("ci_step_receive_bytes_per_second", points["receive"]),
+            *([metric("ci_step_memory_bytes", points["memory"]), metric("ci_machine_memory_bytes", used)] if machine else []),
             *(metric(k, v) for k, v in totals.items() if v)]}]}]})
     q = urllib.parse.urlencode({"var-job": job_id, "from": first, "to": last})
     print(f"{job_name}: {sum(map(len, services.values()))} spans, {sum(map(len, points.values()))} samples\n  {GRAFANA}/d/ci-job?{q}")

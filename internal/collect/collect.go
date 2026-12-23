@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"runtime"
@@ -35,6 +36,7 @@ const (
 	evExec
 	evExit
 	evDNS
+	evOOM
 )
 
 type tagState struct {
@@ -60,6 +62,7 @@ type job struct {
 type recorder struct {
 	objs  bpfObjects
 	links []link.Link
+	mem   *link.Iter
 
 	mu     sync.Mutex
 	only   *job            // when recording a single job from inside
@@ -220,7 +223,7 @@ func (r *recorder) load(daemon bool) error {
 func (r *recorder) attach() error {
 	for name, p := range map[string]*ebpf.Program{
 		"sched_switch": r.objs.OnSwitch, "sched_wakeup": r.objs.OnWakeup,
-		"exec": r.objs.OnExec, "exit": r.objs.OnExit,
+		"exec": r.objs.OnExec, "exit": r.objs.OnExit, "taskstats_exit": r.objs.OnExitMem,
 		"tcp_cleanup_rbuf": r.objs.OnTcpRecv, "tcp_sendmsg": r.objs.OnTcpSend,
 		"fork": r.objs.OnFork,
 	} {
@@ -230,8 +233,16 @@ func (r *recorder) attach() error {
 		}
 		r.links = append(r.links, l)
 	}
+	l, err := link.AttachRawTracepoint(link.RawTracepointOptions{Name: "mark_victim", Program: r.objs.OnOom})
+	if err != nil {
+		return fmt.Errorf("attach mark_victim: %w", err)
+	}
+	r.links = append(r.links, l)
+	if r.mem, err = link.AttachIter(link.IterOptions{Program: r.objs.OnMem}); err != nil {
+		return fmt.Errorf("attach memory iterator: %w", err)
+	}
 	// Host names are a convenience, so carry on without them.
-	l, err := link.AttachCgroup(link.CgroupOptions{Path: "/sys/fs/cgroup", Attach: ebpf.AttachCGroupInetIngress, Program: r.objs.OnIngress})
+	l, err = link.AttachCgroup(link.CgroupOptions{Path: "/sys/fs/cgroup", Attach: ebpf.AttachCGroupInetIngress, Program: r.objs.OnIngress})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "no host names, attach cgroup_skb:", err)
 	} else {
@@ -251,6 +262,9 @@ func (r *recorder) detach() {
 
 func (r *recorder) close() {
 	r.detach()
+	if r.mem != nil {
+		r.mem.Close()
+	}
 	r.objs.Close()
 }
 
@@ -332,8 +346,22 @@ func (r *recorder) handle(b []byte) {
 			p.Exit = 128 + int(s)
 		}
 		p.Stat = stat(e.S)
+		if p.Exec { // otherwise it may have used its parent's memory
+			p.Mem = max(p.Mem, e.S.Peak*pageSize)
+		}
 		if t := j.tag(e.H.Tag); t != nil && t.Root == i {
 			t.End, t.stopped = p.End, true
+		}
+	case evOOM:
+		var e bpfEvOom
+		if !decode(b, &e) {
+			return
+		}
+		if r.only != nil {
+			r.only.oomKill(e.Pid, e.H.Ts)
+		}
+		for _, j := range r.jobs {
+			j.oomKill(e.Pid, e.H.Ts)
 		}
 	case evDNS:
 		var e bpfEvDns
@@ -359,6 +387,17 @@ func (j *job) tag(id uint32) *tagState {
 		}
 	}
 	return nil
+}
+
+func (j *job) oomKill(pid uint32, ts uint64) {
+	k := model.OOMKill{Time: j.ms(ts), Proc: -1, Label: "unknown"}
+	if i, ok := j.byPID[pid]; ok {
+		k.Proc, k.Label = i, j.procs[i].Label
+		j.procs[i].OOM = true
+	} else if c, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
+		k.Label, _ = detect.Command(strings.TrimSpace(string(c)), nil)
+	}
+	j.rec.OOMKills = append(j.rec.OOMKills, k)
 }
 
 func decode(b []byte, v any) bool {
@@ -464,7 +503,14 @@ func (r *recorder) sample() {
 			running[c.Tag] += now - c.Ts
 		}
 	}
+	mem := r.memory(now)
+	total, avail := machineMemory()
 	sampleJob := func(j *job) {
+		if total > 0 {
+			m := &j.rec.Memory
+			m.Total, m.Peak = total, max(m.Peak, total-avail)
+			m.Samples = append(m.Samples, [2]uint64{uint64(j.ms(now)), total - avail})
+		}
 		for _, t := range j.tags {
 			var s bpfStat
 			if r.objs.Tags.Lookup(uint32(t.ID), &s) != nil {
@@ -473,7 +519,7 @@ func (r *recorder) sample() {
 			s.Cpu += running[uint32(t.ID)]
 			t.Slices = append(t.Slices, model.Slice{
 				sub(s.Cpu, t.last.Cpu) / 1000, sub(s.Runq, t.last.Runq) / 1000,
-				sub(s.Io, t.last.Io) / 1000, sub(s.Rx, t.last.Rx),
+				sub(s.Io, t.last.Io) / 1000, sub(s.Rx, t.last.Rx), mem[uint32(t.ID)],
 			})
 			s.Cpu = max(s.Cpu, t.last.Cpu)
 			t.last = s
@@ -485,6 +531,68 @@ func (r *recorder) sample() {
 	for _, j := range r.jobs {
 		sampleJob(j)
 	}
+}
+
+var pageSize = uint64(os.Getpagesize())
+
+// memory updates the peaks of every process and returns the bytes in use per tag.
+func (r *recorder) memory(now uint64) map[uint32]uint64 {
+	use := map[uint32]uint64{}
+	f, err := r.mem.Open()
+	if err != nil {
+		return use
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(f)
+	type tree struct {
+		j *job
+		i int
+	}
+	trees := map[tree]uint64{}
+	var m bpfMem
+	for size := binary.Size(m); len(b) >= size; b = b[size:] {
+		if !decode(b[:size], &m) {
+			break
+		}
+		j := r.jobOf(m.Tag)
+		if j == nil {
+			continue
+		}
+		i, ok := j.byKey[m.P]
+		if !ok {
+			continue
+		}
+		p := &j.procs[i]
+		// Until a new process runs its own program, it only has its parent's memory.
+		// Those that never do are workers of their own once they live on.
+		if !p.Exec && j.ms(now)-p.Start < 2*j.rec.SliceMS {
+			continue
+		}
+		n := m.Pages * pageSize
+		p.Mem = max(p.Mem, n)
+		use[m.Tag] += n
+		for ; i >= 0 && j.procs[i].Tag == int(m.Tag); i = j.procs[i].Parent {
+			trees[tree{j, i}] += n
+		}
+	}
+	for t, n := range trees {
+		p := &t.j.procs[t.i]
+		p.TreeMem = max(p.TreeMem, n)
+	}
+	return use
+}
+
+func machineMemory() (total, avail uint64) {
+	b, _ := os.ReadFile("/proc/meminfo")
+	for l := range strings.Lines(string(b)) {
+		var kb uint64
+		if n, _ := fmt.Sscanf(l, "MemTotal: %d", &kb); n == 1 {
+			total = kb << 10
+		} else if n, _ := fmt.Sscanf(l, "MemAvailable: %d", &kb); n == 1 {
+			return total, kb << 10
+		}
+	}
+	return 0, 0
 }
 
 // finish completes a job's recording and frees what the kernel kept for it.
@@ -512,9 +620,15 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 			j.procs[j.proc(k, 0, j.t0, -1)].Stat = stat(s)
 		}
 	}
-	for i := range j.procs {
-		if j.procs[i].Running {
-			j.procs[i].End = rec.Duration
+	for i := len(j.procs) - 1; i >= 0; i-- { // parents come before their children
+		p := &j.procs[i]
+		if p.Running {
+			p.End = rec.Duration
+		}
+		p.TreeMem = max(p.TreeMem, p.Mem)
+		if p.Parent >= 0 && j.procs[p.Parent].Tag == p.Tag {
+			up := &j.procs[p.Parent]
+			up.TreeMem = max(up.TreeMem, p.TreeMem)
 		}
 	}
 	for _, t := range j.tags {

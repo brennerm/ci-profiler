@@ -12,7 +12,13 @@
 
 typedef struct { int counter; } atomic_t;
 struct signal_struct { atomic_t live; } CORE;
-struct mm_struct { unsigned long arg_start, arg_end; } CORE;
+struct percpu_counter { __s64 count; } CORE;
+enum { MM_FILEPAGES, MM_ANONPAGES, MM_SWAPENTS, MM_SHMEMPAGES, NR_MM_COUNTERS };
+struct mm_struct {
+	unsigned long arg_start, arg_end;
+	unsigned long hiwater_rss;
+	struct percpu_counter rss_stat[NR_MM_COUNTERS]; /* another type before Linux 6.2 */
+} CORE;
 struct task_struct {
 	int pid, tgid;
 	char comm[16];
@@ -36,3 +42,7 @@ struct sock_common {
 } CORE;
 struct sock { struct sock_common __sk_common; } CORE;
 struct msghdr;
+
+struct seq_file;
+struct bpf_iter_meta { struct seq_file *seq; } CORE;
+struct bpf_iter__task { struct bpf_iter_meta *meta; struct task_struct *task; } CORE;

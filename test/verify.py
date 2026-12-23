@@ -35,6 +35,9 @@ for r in reports:
     rx = dl[0]["stat"]["rx"] if dl else 0
     check("downloaded bytes within 3%", SIZE <= rx <= SIZE * 1.03, f"{100 * (rx / SIZE - 1):+.2f}%")
     check("host name", any(d["host"] == "speed.cloudflare.com" for d in r["downloads"]), [d["host"] for d in r["downloads"]][:5])
+    mem = [s["mem_peak"] / (1 << 20) for s in r["steps"] if s["name"] == "Memory"]
+    check("peak memory of a step", mem and 300 <= mem[0] < 330, mem)
+    check("machine's memory", rec["memory"]["total"] > rec["memory"]["peak"] > 300 << 20, {k: rec["memory"][k] for k in ("total", "peak")})
     run, env = r.get("run") or {}, os.environ
     check("run details", all(run.get(k) == env.get(v) for k, v in {
         "repository": "GITHUB_REPOSITORY", "id": "GITHUB_RUN_ID", "attempt": "GITHUB_RUN_ATTEMPT", "workflow": "GITHUB_WORKFLOW", "commit": "GITHUB_SHA"}.items()), run)
