@@ -9,6 +9,9 @@ inputs:
   token:
     description: Token to read this job's step names with
     default: ${{ github.token }}
+  sample-interval:
+    description: Time between samples, from 10ms to 10s. Shorter gives finer graphs, but larger reports.
+    default: 100ms
   agent-path:
     description: Agent binary to use instead of downloading the release
     default: ''

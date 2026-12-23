@@ -1,4 +1,4 @@
 apiVersion: 1
 datasources:
-  - { name: Prometheus, uid: prometheus, type: prometheus, url: 'http://prometheus:9090', isDefault: true, jsonData: { timeInterval: 100ms } }
+  - { name: Prometheus, uid: prometheus, type: prometheus, url: 'http://prometheus:9090', isDefault: true, jsonData: { timeInterval: 10ms } }
   - { name: Tempo, uid: tempo, type: tempo, url: 'http://tempo:3200' }

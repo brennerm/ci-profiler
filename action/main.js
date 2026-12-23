@@ -28,7 +28,7 @@ guard(async () => {
 	const log = fs.openSync(file('agent.log'), 'w');
 	const child = spawn(
 		'sudo',
-		['-n', agent, 'record', '-out', file('recording.json'), '-ready', file('ready')],
+		['-n', agent, 'record', '-out', file('recording.json'), '-ready', file('ready'), '-interval', input('sample-interval') || '100ms'],
 		{ detached: true, stdio: ['ignore', log, log] }
 	);
 	let exited = false;

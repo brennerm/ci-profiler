@@ -25,6 +25,19 @@ func TestLabel(t *testing.T) {
 	}
 }
 
+func TestLabelScales(t *testing.T) {
+	for _, ms := range []float64{10, 1000} {
+		n := uint64(ms / 10)
+		var got Time
+		got.label(model.Slice{4000 * n}, ms)
+		got.label(model.Slice{0, 0, 0, 4000 * n}, ms)
+		got.label(model.Slice{0, 0, 0, 2000 * n}, ms)
+		if want := (Time{CPU: ms, Net: ms, Idle: ms}); got != want {
+			t.Errorf("%v ms: got %+v", ms, got)
+		}
+	}
+}
+
 func TestBuild(t *testing.T) {
 	rec := &model.Recording{CPUs: 4, SliceMS: 100, Duration: 5000,
 		Procs: []model.Proc{

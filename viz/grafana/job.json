@@ -70,6 +70,21 @@
         "regex": "/trace_id=\"([^\"]+)\"/",
         "refresh": 2,
         "hide": 2
+      },
+      {
+        "name": "slice",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(group by (slice_ms) (last_over_time(ci_job_info{platform=\"github\",job_id=\"$job\",slice_ms!=\"\"}[60d] offset -30d)))",
+          "refId": "slice"
+        },
+        "regex": "/slice_ms=\"([^\"]+)\"/",
+        "refresh": 2,
+        "hide": 2
       }
     ]
   },
@@ -341,10 +356,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step) (sum_over_time(ci_step_cpu_cores{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum by (step) (sum_over_time(ci_step_cpu_cores{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "{{step}}"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     },
     {
       "type": "timeseries",
@@ -392,10 +408,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step) (sum_over_time(ci_step_receive_bytes_per_second{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum by (step) (sum_over_time(ci_step_receive_bytes_per_second{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "{{step}}"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     },
     {
       "type": "timeseries",
@@ -443,10 +460,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step) (sum_over_time(ci_step_cpu_waiting_threads{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum by (step) (sum_over_time(ci_step_cpu_waiting_threads{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "{{step}}"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     },
     {
       "type": "timeseries",
@@ -494,10 +512,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step) (sum_over_time(ci_step_disk_waiting_threads{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum by (step) (sum_over_time(ci_step_disk_waiting_threads{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "{{step}}"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     },
     {
       "type": "timeseries",
@@ -587,7 +606,8 @@
           "expr": "max_over_time(ci_machine_memory_bytes{job_id=\"$job\"}[$__interval])",
           "legendFormat": "whole machine"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     },
     {
       "type": "timeseries",
@@ -665,7 +685,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step) (sum_over_time(ci_step_disk_read_bytes_per_second{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum by (step) (sum_over_time(ci_step_disk_read_bytes_per_second{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "{{step}}"
         },
         {
@@ -674,10 +694,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(ci_machine_disk_read_bytes_per_second{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum(sum_over_time(ci_machine_disk_read_bytes_per_second{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "whole machine"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     },
     {
       "type": "timeseries",
@@ -755,7 +776,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step) (sum_over_time(ci_step_disk_write_bytes_per_second{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum by (step) (sum_over_time(ci_step_disk_write_bytes_per_second{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "{{step}}"
         },
         {
@@ -764,10 +785,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(ci_machine_disk_write_bytes_per_second{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
+          "expr": "sum(sum_over_time(ci_machine_disk_write_bytes_per_second{job_id=\"$job\"}[$__interval])) * $slice / $__interval_ms",
           "legendFormat": "whole machine"
         }
-      ]
+      ],
+      "interval": "${slice}ms"
     }
   ],
   "links": [
