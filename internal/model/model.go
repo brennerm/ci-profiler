@@ -104,6 +104,29 @@ type Conn struct {
 	TX    uint64  `json:"tx"`
 	First float64 `json:"first_ms"`
 	Last  float64 `json:"last_ms"`
+	// The service of Docker that received the data for Proc, if any.
+	Via string `json:"via,omitempty"`
+}
+
+// Pull is an image that a step waited for, as Docker reported it to the
+// client. Times are milliseconds since the recording started.
+type Pull struct {
+	Tag   int     `json:"tag"`
+	Proc  int     `json:"proc"` // the client, or -1
+	Image string  `json:"image"`
+	Start float64 `json:"start_ms"`
+	End   float64 `json:"end_ms"`
+	// When Docker knew the layers it needed, and when it had them all. Unpacking
+	// can start before. Both are 0 if there was nothing to download.
+	Found      float64 `json:"found_ms,omitempty"`
+	Downloaded float64 `json:"downloaded_ms,omitempty"`
+	Layers     int     `json:"layers"` // downloaded
+	Cached     int     `json:"cached"` // layers that were already there
+	Size       uint64  `json:"size"`   // of the downloaded layers that Docker gave a size for
+	Sized      int     `json:"sized"`  // how many that were
+	UpToDate   bool    `json:"up_to_date,omitempty"`
+	Failed     bool    `json:"failed,omitempty"`
+	Partial    bool    `json:"partial,omitempty"` // some messages were too long to read
 }
 
 type Lost struct {
@@ -128,12 +151,15 @@ type Recording struct {
 	AgentCPU  uint64            `json:"agent_cpu_ns"`
 	Untagged  Stat              `json:"untagged"`
 	// Commands of image builds left out because steps built at the same time.
-	SharedBuilds uint64    `json:"shared_builds,omitempty"`
-	Lost         Lost      `json:"lost"`
-	Memory       Memory    `json:"memory"`
-	Disk         Disk      `json:"disk"`
-	OOMKills     []OOMKill `json:"oom_kills,omitempty"`
-	Tags         []Tag     `json:"tags"`
-	Procs        []Proc    `json:"procs"`
-	Conns        []Conn    `json:"conns"`
+	SharedBuilds uint64 `json:"shared_builds,omitempty"`
+	// Bytes Docker downloaded while it worked for several steps.
+	SharedBytes uint64    `json:"shared_bytes,omitempty"`
+	Lost        Lost      `json:"lost"`
+	Memory      Memory    `json:"memory"`
+	Disk        Disk      `json:"disk"`
+	OOMKills    []OOMKill `json:"oom_kills,omitempty"`
+	Tags        []Tag     `json:"tags"`
+	Procs       []Proc    `json:"procs"`
+	Conns       []Conn    `json:"conns"`
+	Pulls       []Pull    `json:"pulls,omitempty"`
 }

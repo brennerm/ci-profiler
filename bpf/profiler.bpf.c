@@ -28,14 +28,16 @@ struct stat {
 	__u64 peak; /* pages, only set for processes, as they exit */
 };
 struct pkey { __u64 start; __u32 tgid; __u32 pad; };
-struct ckey { struct pkey p; __u32 addr[4]; __u16 port; __u16 pad[3]; };
+/* via: received by one of Docker's services for p. Without p, it is for the whole tag in p.pad. */
+enum { VIA_DOCKERD = 1, VIA_BUILDKITD };
+struct ckey { struct pkey p; __u32 addr[4]; __u16 port; __u16 via; __u16 pad[2]; };
 struct conn { __u64 rx, tx, first, last; };
 struct cpu_cur { __u64 ts; __u32 tag; __u32 pid; };
 
 enum { ST_RUNNING, ST_RUNNABLE, ST_IO, ST_SLEEP };
 struct tinfo { __u64 ts; __u32 tag; __u32 state; __u64 disk_read, disk_written; /* counted so far */ };
 
-enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM };
+enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM, EV_PULL };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
 struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u16 pad; char file[FILE_LEN]; char args[ARGS_LEN]; };
@@ -43,6 +45,10 @@ struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
 struct ev_oom { struct ev_hdr h; __u32 pid; __u32 pad; };
+/* An image pull: its request line, then what Docker tells the client. */
+enum { PULL_START = 1, PULL_MESSAGE, PULL_END };
+#define PULL_LEN 1024
+struct ev_pull { struct ev_hdr h; __u64 sock; __u32 what, len; char data[PULL_LEN]; };
 /* What one process has in memory now. Read through an iterator, not the queue. */
 struct mem { struct pkey p; __u32 tag; __u32 pad; __u64 pages; };
 
@@ -53,6 +59,7 @@ const struct ev_exit *_u3 __attribute__((unused));
 const struct ev_dns *_u4 __attribute__((unused));
 const struct ev_oom *_u5 __attribute__((unused));
 const struct mem *_u6 __attribute__((unused));
+const struct ev_pull *_u7 __attribute__((unused));
 
 struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 16 << 20); } events SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 256); __type(key, __u32); __type(value, __u8); } workers SEC(".maps");
@@ -67,6 +74,7 @@ struct { __uint(type, BPF_MAP_TYPE_TASK_STORAGE); __uint(map_flags, BPF_F_NO_PRE
 __u32 next_tag = 1;
 __u64 lost_events, lost_procs, lost_conns, lost_tags;
 __u64 shared_builds; /* build commands that could belong to several steps */
+__u64 shared_bytes; /* the same for what Docker downloaded */
 
 /* Docker starts containers from its own service, so they don't descend from
  * the step. These follow the IDs that Docker hands out instead. */
@@ -77,9 +85,11 @@ struct docker_id { char hex[ID_LEN]; };
 struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 4096); __type(key, __u64); __type(value, struct owner); } posts SEC(".maps");
 /* Who created a container, or a command in one with docker exec. */
 struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 16384); __type(key, struct docker_id); __type(value, struct owner); } ids SEC(".maps");
-/* Open connections of image builds, by socket or PID. server is 0 for Docker's
- * own builder, or the mount namespace of a BuildKit container. */
-struct build { struct owner o; __u32 server; __u32 pad; };
+/* Requests that Docker is working on now and may use the network for, by
+ * socket or PID. server is 0 for Docker's own service, or the mount namespace
+ * of a BuildKit container. */
+enum { WORK_BUILD, WORK_IMAGE, WORK_PULL };
+struct build { struct owner o; __u32 server; __u32 what; };
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 1024); __type(key, __u64); __type(value, struct build); } builds SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, char[1024]); } scratch SEC(".maps");
 
@@ -232,13 +242,15 @@ static __always_inline bool is_hex(const char *s)
 
 #define COMM_IS(comm, name) (!__builtin_memcmp(comm, name, sizeof(name)))
 
-struct sole { __u32 server; int found; bool shared; struct owner o; };
+struct sole { __u32 server; int found; bool shared, clients, only_builds; struct owner o; };
 static long find_build(void *map, __u64 *key, struct build *b, struct sole *s)
 {
-	if (b->server != s->server)
+	if (b->server != s->server || (s->only_builds && b->what != WORK_BUILD))
 		return 0;
 	if (s->found && b->o.tag != s->o.tag)
 		s->shared = true;
+	if (s->found && (b->o.client.tgid != s->o.client.tgid || b->o.client.start != s->o.client.start))
+		s->clients = true;
 	s->o = b->o;
 	s->found = 1;
 	return 0;
@@ -275,7 +287,7 @@ static __always_inline bool find_owner(struct task_struct *p, struct owner *o)
 	char parent[16], comm[16];
 	BPF_CORE_READ_STR_INTO(&parent, p, real_parent, group_leader, comm);
 	BPF_CORE_READ_STR_INTO(&comm, p, comm);
-	struct sole s = {};
+	struct sole s = { .only_builds = true };
 	if (COMM_IS(parent, "buildkitd") && COMM_IS(comm, "buildkit-runc"))
 		s.server = mnt_ns(p);
 	else if (!COMM_IS(parent, "dockerd") || !COMM_IS(comm, "runc"))
@@ -552,14 +564,111 @@ static __always_inline int sent_data(struct msghdr *msg, void *buf, __u32 len)
 	return from ? bpf_probe_read_user(buf, len, from) : -1;
 }
 
+static __always_inline struct ev_pull *pull_event(__u64 sock, struct owner *o, __u32 what)
+{
+	struct ev_pull *e = RESERVE(struct ev_pull);
+	if (!e)
+		return 0;
+	e->h.type = EV_PULL;
+	e->h.tag = o->tag;
+	e->h.ts = bpf_ktime_get_ns();
+	e->h.p = o->client;
+	e->sock = sock;
+	e->what = what;
+	e->len = 0;
+	return e;
+}
+
+static __always_inline void end_work(__u64 key, struct build *b)
+{
+	struct ev_pull *e;
+	if (b->what == WORK_PULL && b->o.tag && (e = pull_event(key, &b->o, PULL_END)))
+		bpf_ringbuf_submit(e, 0);
+	bpf_map_delete_elem(&builds, &key);
+}
+
+/* Notes requests that work with images: POST /v1.57/images/create?fromImage=... */
+static __always_inline void image_request(__u64 key, struct msghdr *msg, __u64 len, struct owner *o)
+{
+	__u32 zero = 0;
+	char *buf = bpf_map_lookup_elem(&scratch, &zero);
+	__u32 n = len < 511 ? len : 511;
+	if (!buf || sent_data(msg, buf, n & 511))
+		return;
+	__u32 at = 6;
+	if (buf[6] == 'v')
+		for (__u32 i = 7; i < 14; i++)
+			if (buf[i] == '/') {
+				at = i + 1;
+				break;
+			}
+	struct build b = { .o = *o };
+	if (!__builtin_memcmp(buf + at, "images/create?", 14))
+		b.what = WORK_PULL;
+	else if (!__builtin_memcmp(buf + at, "images/", 7) || !__builtin_memcmp(buf + at, "build?", 6))
+		b.what = WORK_IMAGE;
+	else
+		return;
+	bpf_map_update_elem(&builds, &key, &b, BPF_ANY);
+	if (b.what != WORK_PULL || !o->tag)
+		return;
+	struct ev_pull *e = pull_event(key, o, PULL_START);
+	if (!e)
+		return;
+	/* Only up to the end of the address: the headers have credentials. */
+	__u32 i;
+	for (i = 0; i < n && i < 511; i++) {
+		if (i > 5 && buf[i] == ' ')
+			break;
+		e->data[i] = buf[i];
+	}
+	e->len = i;
+	bpf_ringbuf_submit(e, 0);
+}
+
+/* Docker's answer to one of those. */
+static __always_inline void image_answer(__u64 key, struct build *b, struct msghdr *msg, __u64 len)
+{
+	char start[10] = {};
+	if (len < 5 || sent_data(msg, start, len < 10 ? 5 : 10))
+		return;
+	if (!__builtin_memcmp(start, "0\r\n\r\n", 5)) {
+		end_work(key, b);
+		return;
+	}
+	if (b->what == WORK_PULL && b->o.tag) {
+		struct ev_pull *e = pull_event(key, &b->o, PULL_MESSAGE);
+		if (e) {
+			__u32 n = len < PULL_LEN - 1 ? len : PULL_LEN - 1;
+			if (sent_data(msg, e->data, n & (PULL_LEN - 1))) {
+				bpf_ringbuf_discard(e, 0);
+			} else {
+				e->len = len;
+				bpf_ringbuf_submit(e, 0);
+			}
+		}
+	}
+	if (!__builtin_memcmp(start, "HTTP/1.1 ", 9) && start[9] >= '4')
+		end_work(key, b);
+}
+
 SEC("fentry/unix_stream_sendmsg")
 int BPF_PROG(on_unix_send, struct socket *sock, struct msghdr *msg, __u64 len)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
+	struct sock *sk = sock->sk;
+	__u64 peer = (__u64)BPF_CORE_READ((struct unix_sock *)sk, peer), self = (__u64)sk;
+	struct build *work = bpf_map_lookup_elem(&builds, &peer);
+	if (work && work->what != WORK_BUILD)
+		image_answer(peer, work, msg, len);
 	char start[16];
 	if (len < 80 || sent_data(msg, start, sizeof(start)))
 		return 0;
-	struct sock *sk = sock->sk;
+	/* A client's next request means that the last one is done. */
+	work = bpf_map_lookup_elem(&builds, &self);
+	if (work && work->what != WORK_BUILD &&
+	    (!__builtin_memcmp(start, "POST /", 6) || !__builtin_memcmp(start, "GET /", 5) || !__builtin_memcmp(start, "HEAD /", 6)))
+		end_work(self, work);
 	if (!__builtin_memcmp(start, "POST /", 6)) {
 		__u64 key = (__u64)sk;
 		struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
@@ -568,6 +677,8 @@ int BPF_PROG(on_unix_send, struct socket *sock, struct msghdr *msg, __u64 len)
 		if (!__builtin_memcmp(start, "POST /session ", 14)) { /* open for as long as the build runs */
 			struct build b = { .o = o };
 			bpf_map_update_elem(&builds, &key, &b, BPF_ANY);
+		} else {
+			image_request(key, msg, len, &o);
 		}
 		return 0;
 	}
@@ -578,7 +689,6 @@ int BPF_PROG(on_unix_send, struct socket *sock, struct msghdr *msg, __u64 len)
 	BPF_CORE_READ_STR_INTO(&comm, t, group_leader, comm);
 	if (!COMM_IS(comm, "dockerd"))
 		return 0;
-	__u64 peer = (__u64)BPF_CORE_READ((struct unix_sock *)sk, peer);
 	struct owner *o = bpf_map_lookup_elem(&posts, &peer);
 	__u32 zero = 0;
 	char *buf = bpf_map_lookup_elem(&scratch, &zero);
@@ -603,9 +713,41 @@ SEC("fentry/unix_release_sock")
 int BPF_PROG(on_unix_close, struct sock *sk)
 {
 	__u64 key = (__u64)sk;
-	bpf_map_delete_elem(&builds, &key);
+	struct build *b = bpf_map_lookup_elem(&builds, &key);
+	if (b)
+		end_work(key, b);
 	bpf_map_delete_elem(&posts, &key);
 	return 0;
+}
+
+/* Finds whom Docker's service is downloading for: certain if everything it
+ * works on now is for one step. */
+static __always_inline __u32 download_for(struct task_struct *t, __u64 bytes, struct ckey *k)
+{
+	char comm[16];
+	BPF_CORE_READ_STR_INTO(&comm, t, group_leader, comm);
+	struct sole s = {};
+	if (COMM_IS(comm, "buildkitd")) {
+		s.server = mnt_ns(t);
+		k->via = VIA_BUILDKITD;
+	} else if (COMM_IS(comm, "dockerd")) {
+		k->via = VIA_DOCKERD;
+	} else {
+		return 0;
+	}
+	bpf_for_each_map_elem(&builds, find_build, &s, 0);
+	if (s.shared)
+		add(&shared_bytes, bytes);
+	if (s.shared || !s.o.tag) {
+		k->via = 0;
+		return 0;
+	}
+	k->p = s.o.client;
+	if (s.clients) {
+		struct pkey any = { .pad = s.o.tag };
+		k->p = any;
+	}
+	return s.o.tag;
 }
 
 static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
@@ -628,7 +770,15 @@ static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 
 	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
 	__u32 tag = ti ? ti->tag : 0;
-	struct stat *a = tag_stat(tag), *b = proc_stat(t, tag);
+	struct stat *a, *b;
+	__u32 other = !tag && rx ? download_for(t, bytes, &k) : 0;
+	if (other) {
+		tag = other;
+		b = bpf_map_lookup_elem(&procs, &k.p);
+	} else {
+		b = proc_stat(t, tag);
+	}
+	a = tag_stat(tag);
 	if (a)
 		add(rx ? (local ? &a->rx_local : &a->rx) : (local ? &a->tx_local : &a->tx), bytes);
 	if (b)

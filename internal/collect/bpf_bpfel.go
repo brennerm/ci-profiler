@@ -17,7 +17,7 @@ type bpfBuild struct {
 	_      structs.HostLayout
 	O      bpfOwner
 	Server uint32
-	Pad    uint32
+	What   uint32
 }
 
 type bpfCkey struct {
@@ -25,7 +25,8 @@ type bpfCkey struct {
 	P    bpfPkey
 	Addr [4]uint32
 	Port uint16
-	Pad  [3]uint16
+	Via  uint16
+	Pad  [2]uint16
 }
 
 type bpfConn struct {
@@ -120,6 +121,21 @@ type bpfEvOom struct {
 	Pad uint32
 }
 
+type bpfEvPull struct {
+	_ structs.HostLayout
+	H struct {
+		_    structs.HostLayout
+		Type uint32
+		Tag  uint32
+		Ts   uint64
+		P    bpfPkey
+	}
+	Sock uint64
+	What uint32
+	Len  uint32
+	Data [1024]int8
+}
+
 type bpfMem struct {
 	_     structs.HostLayout
 	P     bpfPkey
@@ -200,6 +216,7 @@ const (
 	bpfVarU4           = "_u4"
 	bpfVarU5           = "_u5"
 	bpfVarU6           = "_u6"
+	bpfVarU7           = "_u7"
 	bpfVarDaemonMode   = "daemon_mode"
 	bpfVarLostConns    = "lost_conns"
 	bpfVarLostEvents   = "lost_events"
@@ -207,6 +224,7 @@ const (
 	bpfVarLostTags     = "lost_tags"
 	bpfVarNextTag      = "next_tag"
 	bpfVarSharedBuilds = "shared_builds"
+	bpfVarSharedBytes  = "shared_bytes"
 )
 
 // loadBpf returns the embedded CollectionSpec for bpf.
@@ -293,6 +311,7 @@ type bpfVariableSpecs struct {
 	U4           *ebpf.VariableSpec `ebpf:"_u4"`
 	U5           *ebpf.VariableSpec `ebpf:"_u5"`
 	U6           *ebpf.VariableSpec `ebpf:"_u6"`
+	U7           *ebpf.VariableSpec `ebpf:"_u7"`
 	DaemonMode   *ebpf.VariableSpec `ebpf:"daemon_mode"`
 	LostConns    *ebpf.VariableSpec `ebpf:"lost_conns"`
 	LostEvents   *ebpf.VariableSpec `ebpf:"lost_events"`
@@ -300,6 +319,7 @@ type bpfVariableSpecs struct {
 	LostTags     *ebpf.VariableSpec `ebpf:"lost_tags"`
 	NextTag      *ebpf.VariableSpec `ebpf:"next_tag"`
 	SharedBuilds *ebpf.VariableSpec `ebpf:"shared_builds"`
+	SharedBytes  *ebpf.VariableSpec `ebpf:"shared_bytes"`
 }
 
 // bpfObjects contains all objects after they have been loaded into the kernel.
@@ -361,6 +381,7 @@ type bpfVariables struct {
 	U4           *ebpf.Variable `ebpf:"_u4"`
 	U5           *ebpf.Variable `ebpf:"_u5"`
 	U6           *ebpf.Variable `ebpf:"_u6"`
+	U7           *ebpf.Variable `ebpf:"_u7"`
 	DaemonMode   *ebpf.Variable `ebpf:"daemon_mode"`
 	LostConns    *ebpf.Variable `ebpf:"lost_conns"`
 	LostEvents   *ebpf.Variable `ebpf:"lost_events"`
@@ -368,6 +389,7 @@ type bpfVariables struct {
 	LostTags     *ebpf.Variable `ebpf:"lost_tags"`
 	NextTag      *ebpf.Variable `ebpf:"next_tag"`
 	SharedBuilds *ebpf.Variable `ebpf:"shared_builds"`
+	SharedBytes  *ebpf.Variable `ebpf:"shared_bytes"`
 }
 
 // bpfPrograms contains all programs after they have been loaded into the kernel.

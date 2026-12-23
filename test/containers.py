@@ -90,6 +90,8 @@ s = {x["key"]: x for x in rep["steps"]}
 cmds = {c["label"]: c["stat"]["cpu_ns"] / 1e9 for c in s["run"]["commands"]}
 check("docker run includes its container", cmds.get("docker run", 0) > 0.1, cmds)
 check("traffic between containers is not a download", s["net"]["stat"]["rx"] < 1e5 and s["net"]["stat"]["rx_local"] >= 20e6, s["net"]["stat"])
+base = sum(d["rx"] for d in rep["downloads"] if d["step"] == s["bx-build"]["name"] and d["process"] == "buildkitd")
+check("a build's base image counts for its step", base > 3e6, base)
 kit = [p["tag"] for p in rec["procs"] if p["label"] == "buildkitd"]
 check("BuildKit's own service belongs to no step", kit and not any(kit), kit)
 cpu_procs, cpu_tags = sum(p["stat"]["cpu_ns"] for p in rec["procs"] if p["tag"]), sum(t["stat"]["cpu_ns"] for t in rec["tags"])

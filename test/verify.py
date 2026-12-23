@@ -36,8 +36,16 @@ for r in reports:
     dl = [s for s in r["steps"] if s["name"] == "Download"]
     rx = dl[0]["stat"]["rx"] if dl else 0
     check("downloaded bytes within 3%", SIZE <= rx <= SIZE * 1.03, f"{100 * (rx / SIZE - 1):+.2f}%")
-    box = [s["stat"]["rx"] for s in r["steps"] if s["name"] == "Container"]
-    check("download in a container", box and 20e6 <= box[0] < 21e6 and any(d["step"] == "Container" and d["process"] == "wget" and "cloudflare" in d["host"] for d in r["downloads"]), box)
+    box = [d["rx"] for d in r["downloads"] if d["step"] == "Container" and d["process"] == "ssl_client" and "cloudflare" in d["host"]]
+    check("download in a container", len(box) == 1 and 20e6 <= box[0] < 21e6, box)
+    pulls = [(steps_of_tag[p["tag"]]["name"], p["image"], p["layers"], p["size"]) for p in rec.get("pulls", []) if p["tag"] in steps_of_tag]
+    by_docker = {}
+    for d in r["downloads"]:
+        by_docker[d["step"], d["process"]] = by_docker.get((d["step"], d["process"]), 0) + d["rx"]
+    check("pull by docker run", any(p[:2] == ("Container", "alpine:latest") for p in pulls) and by_docker.get(("Container", "dockerd"), 0) > 3e6, pulls)
+    kit = [p for p in pulls if "moby/buildkit" in p[1]]
+    check("pull by an action", len(kit) == 1 and by_docker.get((kit[0][0], "dockerd"), 0) > 50e6, kit)
+    check("base image of a build", by_docker.get(("Buildx", "buildkitd"), 0) > 3e6, by_docker)
     docker_build = [s["stat"]["cpu_ns"] / 1e9 for s in r["steps"] if s["name"] == "Docker build"]
     check("CPU time of a RUN line", docker_build and docker_build[0] > 0.3, docker_build)
     check("host name", any(d["host"] == "speed.cloudflare.com" for d in r["downloads"]), [d["host"] for d in r["downloads"]][:5])
