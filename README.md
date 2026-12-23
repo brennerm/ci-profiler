@@ -64,6 +64,7 @@ Don't attach a self-hosted runner to a public repository permanently: pull reque
 - Nothing before the profiler's own step is recorded.
 - The CPU and disk use of Docker's own services, such as for unpacking images, shows as "not matched".
 - What Docker downloads is left out while it pulls or builds for several steps or jobs at once. The report says how much that was.
+- Docker's service also fetches a little for itself, such as signature data (tens of kB), which can count for a step that pulls at that moment.
 - If something outside the job pulls images through Docker's TCP port or a tool the profiler can't see, its bytes may count for a step that pulls at the same moment. The report warns if a pull's bytes don't fit the size of its layers.
 - Commands of image builds are left out if several steps or jobs build with the same builder at the same time, because nobody can tell them apart from outside. The report says so.
 - Images built with `DOCKER_BUILDKIT=0`, and containers started through a Docker API over TCP, aren't matched.

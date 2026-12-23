@@ -91,8 +91,9 @@ def rx(key):
 
 def cmp(key, *ps):
     size, sized = sum(p["size"] for p in ps), all(p["sized"] == p["layers"] for p in ps)
-    # Manifests and TLS come on top. Without every size, only a lower limit is known.
-    ok = size > 1e5 and size <= rx(key) and (not sized or rx(key) < 1.1 * size + 1e6)
+    # Manifests and TLS come on top. Docker's newer storage gives no size for layers that
+    # arrive within 100 ms, so then only a lower limit is known.
+    ok = rx(key) > 2e6 and size <= rx(key) and (not sized or rx(key) < 1.1 * size + 1e6)
     check(f"{key}: downloaded bytes match the layers", ok, f"{rx(key) / 1e6:.2f} MB received, layers {size / 1e6:.2f} MB, {'all' if sized else 'some'} sizes known")
 
 
@@ -108,7 +109,8 @@ check("a failed pull is marked", one["missing"].get("failed"))
 check("the others aren't", not any(p.get("failed") or p.get("partial") for k, p in one.items() if k != "missing"))
 shared = rec.get("shared_bytes", 0)
 sizes = {k: one[k]["size"] for k in ("par1", "par2")}
-check("parallel pulls: never more than its own", all(rx(k) < 1.1 * n + 1e6 for k, n in sizes.items()), {k: (rx(k), n) for k, n in sizes.items()})
+limit = {k: 1.1 * n + 1e6 if one[k]["sized"] == one[k]["layers"] else {"par1": 12e6, "par2": 19e6}[k] for k, n in sizes.items()}
+check("parallel pulls: never more than its own", all(rx(k) < limit[k] for k in sizes), {k: (rx(k), n) for k, n in sizes.items()})
 check("parallel pulls: the rest is reported", shared > 1e6 and "for several steps or jobs" in md and shared + rx("par1") + rx("par2") >= sum(sizes.values()), f"{shared / 1e6:.2f} MB shared, {rx('par1') / 1e6:.2f} + {rx('par2') / 1e6:.2f} MB matched, layers {sum(sizes.values()) / 1e6:.2f} MB")
 label = [c for c in rep["downloads"] if c["step"] == steps["pull"]["name"] and c["process"] == "dockerd"]
 check("downloads name the command and the host", label and all(d["command"] == "docker pull" and "." in d["host"] for d in label), label)
