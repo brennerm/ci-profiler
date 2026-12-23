@@ -710,7 +710,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (repository, workflow, job_name) (max_over_time((ci_job_peak_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"} / ci_job_total_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"})[$__range:]))",
+          "expr": "max by (repository, workflow, job_name) (max_over_time(ci_job_peak_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / max by (repository, workflow, job_name) (max_over_time(ci_job_total_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
