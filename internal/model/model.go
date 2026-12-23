@@ -13,6 +13,9 @@ type Stat struct {
 	TX      uint64 `json:"tx"`
 	RXLocal uint64 `json:"rx_local"`
 	TXLocal uint64 `json:"tx_local"`
+	// Reads that the page cache couldn't answer, and writes even if they were saved later.
+	DiskRead    uint64 `json:"disk_read"`
+	DiskWritten uint64 `json:"disk_written"`
 }
 
 func (s *Stat) Add(o Stat) {
@@ -24,6 +27,8 @@ func (s *Stat) Add(o Stat) {
 	s.TX += o.TX
 	s.RXLocal += o.RXLocal
 	s.TXLocal += o.TXLocal
+	s.DiskRead += o.DiskRead
+	s.DiskWritten += o.DiskWritten
 }
 
 // Proc times are milliseconds since the recording started. Parent is an index
@@ -60,9 +65,9 @@ type Tag struct {
 }
 
 // Slice is what a tag did in one sampling interval: CPU, run-queue wait and
-// disk wait in microseconds, bytes received from other machines, and the bytes
-// of memory in use at its end.
-type Slice [5]uint64
+// disk wait in microseconds, bytes received from other machines, the bytes
+// of memory in use at its end, then bytes read from and written to disk.
+type Slice [7]uint64
 
 // Memory is the whole machine's, including containers. Used is what programs
 // can't get: the total without what the kernel calls available.
@@ -70,6 +75,15 @@ type Memory struct {
 	Total   uint64      `json:"total"`
 	Peak    uint64      `json:"peak"`
 	Samples [][2]uint64 `json:"samples"` // milliseconds since the start, bytes used
+}
+
+// Disk is what the whole machine's physical disks did, including for containers.
+type Disk struct {
+	Read    uint64      `json:"read"`
+	Written uint64      `json:"written"`
+	Ops     uint64      `json:"ops"`
+	Busy    float64     `json:"busy_ms"` // of the busiest disk in each interval
+	Samples [][4]uint64 `json:"samples"` // milliseconds since the start, then bytes read, bytes written and operations since the last sample
 }
 
 // OOMKill is a process that the kernel killed because memory ran out, on the
@@ -113,6 +127,7 @@ type Recording struct {
 	Untagged  Stat              `json:"untagged"`
 	Lost      Lost              `json:"lost"`
 	Memory    Memory            `json:"memory"`
+	Disk      Disk              `json:"disk"`
 	OOMKills  []OOMKill         `json:"oom_kills,omitempty"`
 	Tags      []Tag             `json:"tags"`
 	Procs     []Proc            `json:"procs"`

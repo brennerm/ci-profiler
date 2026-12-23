@@ -38,7 +38,8 @@ def attrs(d):
 
 def usage(s):
     return {"cpu.seconds": s["cpu_ns"] / 1e9, "cpu.wait_seconds": s["runq_ns"] / 1e9, "disk.wait_seconds": s["disk_wait_ns"] / 1e9,
-            "network.received_bytes": s["rx"], "network.sent_bytes": s["tx"]}
+            "network.received_bytes": s["rx"], "network.sent_bytes": s["tx"],
+            "disk.read_bytes": s.get("disk_read"), "disk.written_bytes": s.get("disk_written")}
 
 
 def memory(x, key="mem_peak"):  # missing in older reports
@@ -79,7 +80,7 @@ def load(path):
     hosts = {}
     for c in rec["conns"] or []:
         hosts.setdefault(c["proc"], set()).add(c["host"])
-    step_of_tag, points = {}, {k: [] for k in ("cores", "cpu_wait", "disk_wait", "receive", "memory")}
+    step_of_tag, points = {}, {k: [] for k in ("cores", "cpu_wait", "disk_wait", "receive", "memory", "disk_read", "disk_written")}
     for i, s in enumerate(rep["steps"]):
         label = f"{i + 1:02d} {s['name']}"
         span(label, s["name"], f"step{i}", "job", s["start_ms"], s["end_ms"],
@@ -90,16 +91,17 @@ def load(path):
             tag = rec["tags"][ti]
             step_of_tag[tag["id"]] = (i, label)
             for n, sl in enumerate(tag["slices"] or []):
-                slot = totals.setdefault(int(tag["start_ms"] / rec["slice_ms"]) + n, [0] * 5)
-                for k in range(len(sl)):  # 4 in older reports
+                slot = totals.setdefault(int(tag["start_ms"] / rec["slice_ms"]) + n, [0] * 7)
+                for k in range(len(sl)):  # fewer in older reports
                     slot[k] += sl[k]
         # Zeros on both sides, so that the graph starts and ends at the axis.
         for n in list(totals):
-            totals.setdefault(n - 1, [0] * 5), totals.setdefault(n + 1, [0] * 5)
+            totals.setdefault(n - 1, [0] * 7), totals.setdefault(n + 1, [0] * 7)
         labels, width = attrs({"job_id": job_id, "step": label}), rec["slice_ms"] * 1000
         for n, sl in totals.items():
             at = ns((n + 1) * rec["slice_ms"])
-            for key, v in zip(points, (sl[0] / width, sl[1] / width, sl[2] / width, sl[3] * 1000 / rec["slice_ms"], sl[4])):
+            rate = lambda b: b * 1000 / rec["slice_ms"]
+            for key, v in zip(points, (sl[0] / width, sl[1] / width, sl[2] / width, rate(sl[3]), sl[4], rate(sl[5]), rate(sl[6]))):
                 points[key].append({"timeUnixNano": at, "asDouble": v, "attributes": labels})
 
     shown = lambda p: p["exec"] and p["end_ms"] - p["start_ms"] >= MIN_SPAN_MS
@@ -135,8 +137,8 @@ def load(path):
     # Totals per run, one sample each at the end of the job. Without a job ID, so that the
     # series stay few and can be compared over time. Local tests belong to no workflow.
     totals = {k: [] for k in ("ci_job_duration_seconds", "ci_step_duration_seconds", "ci_step_cpu_seconds", "ci_step_received_bytes", "ci_step_time_seconds",
-                              "ci_step_peak_memory_bytes", "ci_job_peak_memory_bytes", "ci_job_total_memory_bytes")}
-    machine = rec.get("memory") or {}
+                              "ci_step_peak_memory_bytes", "ci_job_peak_memory_bytes", "ci_job_total_memory_bytes", "ci_step_disk_read_bytes", "ci_step_disk_written_bytes")}
+    machine, disk = rec.get("memory") or {}, rec.get("disk") or {}
     if not local:
         group = {"platform": run["platform"], "repository": run["repository"], "workflow": run["workflow"], "job_name": job_name}
 
@@ -156,15 +158,24 @@ def load(path):
             total("ci_step_received_bytes", s["stat"]["rx"], step=name)
             if machine:
                 total("ci_step_peak_memory_bytes", s["mem_peak"], step=name)
+            if disk:
+                total("ci_step_disk_read_bytes", s["stat"]["disk_read"], step=name)
+                total("ci_step_disk_written_bytes", s["stat"]["disk_written"], step=name)
             for k, v in s["time"].items():
                 total("ci_step_time_seconds", v / 1000, step=name, activity=k.removesuffix("_ms"))
     used = [{"timeUnixNano": ns(ms), "asDouble": b, "attributes": attrs({"job_id": job_id})} for ms, b in machine.get("samples", [])]
+    disks = {"ci_machine_disk_read_bytes_per_second": [], "ci_machine_disk_write_bytes_per_second": []}
+    for ms, *amounts in (disk.get("samples") or []):
+        for l, b in zip(disks.values(), amounts):
+            l.append({"timeUnixNano": ns(ms), "asDouble": b * 1000 / rec["slice_ms"], "attributes": attrs({"job_id": job_id})})
     metric = lambda name, pts: {"name": name, "gauge": {"dataPoints": sorted(pts, key=lambda p: int(p["timeUnixNano"]))}}
     post(PROM, {"resourceMetrics": [{"resource": {"attributes": attrs({"service.name": "ci-profiler"})}, "scopeMetrics": [{
         "scope": {"name": "ci-profiler"}, "metrics": [
             metric("ci_job_info", info), metric("ci_step_cpu_cores", points["cores"]), metric("ci_step_cpu_waiting_threads", points["cpu_wait"]),
             metric("ci_step_disk_waiting_threads", points["disk_wait"]), metric("ci_step_receive_bytes_per_second", points["receive"]),
             *([metric("ci_step_memory_bytes", points["memory"]), metric("ci_machine_memory_bytes", used)] if machine else []),
+            *([metric("ci_step_disk_read_bytes_per_second", points["disk_read"]), metric("ci_step_disk_write_bytes_per_second", points["disk_written"]),
+               *(metric(k, v) for k, v in disks.items() if v)] if disk else []),
             *(metric(k, v) for k, v in totals.items() if v)]}]}]})
     q = urllib.parse.urlencode({"var-job": job_id, "from": first, "to": last})
     print(f"{job_name}: {sum(map(len, services.values()))} spans, {sum(map(len, points.values()))} samples\n  {GRAFANA}/d/ci-job?{q}")

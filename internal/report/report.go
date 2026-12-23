@@ -288,8 +288,8 @@ func (r *Report) Markdown() string {
 	p("## %s\n", title)
 
 	p("### Steps\n")
-	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Disk | Network | Idle / other | Downloaded | Active rate | Peak memory |", rec.CPUs)
-	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
+	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Waiting for disk | Network | Idle / other | Downloaded | Active rate | Disk read | Disk written | Peak memory |", rec.CPUs)
+	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
 	for _, s := range r.Steps {
 		w := s.End - s.Start
 		pct := func(x float64) string {
@@ -306,8 +306,9 @@ func (r *Report) Markdown() string {
 		if s.NetActive > 0 && s.Stat.RX >= 1<<20 {
 			rate = size(float64(s.Stat.RX)/(s.NetActive/1000)) + "/s"
 		}
-		p("| %s | %s | %.1f | %s | %s | %s | %s | %s | %s | %s | %s |", name, dur(w), s.Cores,
-			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), rate, memSize(s.Mem))
+		p("| %s | %s | %.1f | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |", name, dur(w), s.Cores,
+			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), rate,
+			size(float64(s.Stat.DiskRead)), size(float64(s.Stat.DiskWritten)), memSize(s.Mem))
 	}
 	r.memory(p)
 
@@ -318,7 +319,7 @@ func (r *Report) Markdown() string {
 	var rows []row
 	for _, s := range r.Steps {
 		for _, c := range s.Commands {
-			if c.Wall >= 500 || c.Stat.RX >= 1<<20 {
+			if c.Wall >= 500 || c.Stat.RX >= 1<<20 || c.Stat.DiskRead+c.Stat.DiskWritten >= 10<<20 {
 				rows = append(rows, row{s.Name, c})
 			}
 		}
@@ -326,10 +327,11 @@ func (r *Report) Markdown() string {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
 	if len(rows) > 0 {
 		p("\n### Longest commands\n\nEach includes everything it started.\n")
-		p("| Command | Step | Runs | Time | CPU time | Disk wait | Downloaded | Peak memory |\n|---|---|--:|--:|--:|--:|--:|--:|")
+		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|")
 		for _, x := range rows[:min(15, len(rows))] {
-			p("| `%s` | %s | %d | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
-				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6), size(float64(x.c.Stat.RX)), memSize(x.c.Mem))
+			p("| `%s` | %s | %d | %s | %s | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
+				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6),
+				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem))
 		}
 	}
 
@@ -365,6 +367,7 @@ func (r *Report) Markdown() string {
 	}
 	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
 	p("- Downloads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
+	p("- Disk reads don't include what was already in memory. Writes count when a program makes them, and reach the disk later or, for deleted files, never.")
 	p("- Memory of steps and commands is what processes hold themselves, without files. Pages that forked processes share count for each of them.")
 	p("\n</details>")
 	return b.String()
@@ -378,6 +381,9 @@ func (r *Report) memory(p func(string, ...any)) {
 		return // recorded before the profiler could do this
 	}
 	p("\nThe whole machine used up to %s of its %s memory, including containers.", size(float64(m.Peak)), size(float64(m.Total)))
+	if d := rec.Disk; len(d.Samples) > 0 && rec.Duration > 0 {
+		p("Its disks read %s and wrote %s in %d operations, and were busy %.0f%% of the time.", size(float64(d.Read)), size(float64(d.Written)), d.Ops, min(100, 100*d.Busy/rec.Duration))
+	}
 	if float64(m.Peak) > 0.9*float64(m.Total) {
 		p("\n> [!WARNING]\n> Memory was nearly full, which can slow down a job or get processes killed.")
 	}

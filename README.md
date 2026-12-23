@@ -1,6 +1,6 @@
 # CI profiler
 
-A GitHub Action that shows which commands use the time, CPU, memory and network of each step in a job. It records processes with eBPF, so nothing in your steps has to change.
+A GitHub Action that shows which commands use the time, CPU, memory, disk and network of each step in a job. It records processes with eBPF, so nothing in your steps has to change.
 
 **Status: proof of concept.** There is no release yet.
 
@@ -49,6 +49,7 @@ Don't attach a self-hosted runner to a public repository permanently: pull reque
 - Docker containers and image builds are started by the Docker daemon, so they show as "not matched" instead of under their step.
 - Memory per step is what its processes hold themselves, without files. Pages that forked processes share count more than once. If the whole VM runs out of memory and dies, there is no report.
 - Memory per step and command needs Linux 6.2 or newer. On older kernels, only the machine's memory is shown.
+- Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.
 - Downloads cover TCP only, not HTTP/3.
 - "Busy", "Network" and so on are estimates: each 100 ms of a step gets one label.
 
@@ -65,7 +66,7 @@ Nothing is sent anywhere except to the job's own summary and artifact.
 
 ## Viewing profiles in Grafana
 
-This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, downloads and waiting.
+This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, disk, downloads and waiting.
 
 ```sh
 make viz

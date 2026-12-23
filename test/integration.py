@@ -64,6 +64,20 @@ import mmap, os, time
 f, buf, end = os.open("big", os.O_RDONLY | os.O_DIRECT), mmap.mmap(-1, 1 << 20), time.time() + 1
 while time.time() < end:
     if not os.readv(f, [buf]): os.lseek(f, 0, 0)'""")
+step("read", """python3 -c '
+import mmap, os
+f, buf = os.open("big", os.O_RDONLY | os.O_DIRECT), mmap.mmap(-1, 1 << 20)
+for _ in range(300): os.readv(f, [buf])'""")
+step("write", "dd if=/dev/zero of=w bs=1M count=200 status=none")
+step("cached", "cat w | wc -c")
+# Several threads, and a process that is gone before the next sample.
+step("threads", """python3 -c '
+import threading
+def f(n):
+    with open(f"t{n}", "wb") as o: o.write(bytes(25 << 20))
+ts = [threading.Thread(target=f, args=(n,)) for n in range(4)]
+for t in ts: t.start()
+for t in ts: t.join()'""")
 step("curl", f"curl -sfo /dev/null -H 'X-Test: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={SIZE}'")
 SHORT = 3000
 step("short", f"for i in $(seq {SHORT}); do /bin/true; done")
@@ -103,7 +117,7 @@ s = {x["key"]: x for x in rep["steps"]}
 wall = lambda k: s[k]["end_ms"] - s[k]["start_ms"]
 share = lambda k, f: s[k]["time"][f] / wall(k)
 
-check("all steps found", list(s) == ["cpu", "sleep", "disk", "curl", "short", "npm", "server", "client", "mem", "mem-short", "oom"], list(s))
+check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "cached", "threads", "curl", "short", "npm", "server", "client", "mem", "mem-short", "oom"], list(s))
 check("cpu step is busy", share("cpu", "cpu_ms") > 0.9 and 0.85 < s["cpu"]["avg_cores"] < 1.1, s["cpu"]["avg_cores"])
 check("sleep step is idle", share("sleep", "idle_ms") > 0.95)
 check("disk step waits on disk", share("disk", "disk_ms") > 0.5, s["disk"]["time"])
@@ -126,6 +140,15 @@ top = [c["mem_peak"] / MB for c in s["mem"]["commands"]]
 check("one command's memory", top and 300 <= max(top) < 520, top)
 check("peak of a short process", 150 <= mem["mem-short"] < 170, f"{mem['mem-short']:.0f} MB")
 check("sleep needs little memory", mem["sleep"] < 20, f"{mem['sleep']:.0f} MB")
+dr, dw = ({k: s[k]["stat"][f] / MB for k in s} for f in ("disk_read", "disk_written"))
+check("bytes read", 300 <= dr["read"] < 312, f"{dr['read']:.1f} MB")
+check("bytes written", 200 <= dw["write"] < 206, f"{dw['write']:.1f} MB")
+check("cached reads don't count", dr["cached"] < 5 and dw["cached"] < 1, f"{dr['cached']:.1f} MB")
+check("writes from threads", 100 <= dw["threads"] < 103, f"{dw['threads']:.1f} MB")
+own = sum(p["stat"]["disk_written"] for p in rec["procs"] if p["tag"] == rec["tags"][s["threads"]["tags"][0]]["id"]) / MB
+check("writes from threads are the process's", 100 <= own < 103, f"{own:.1f} MB")
+disk = rec["disk"]
+check("machine's disks", disk["read"] > 300 * MB and disk["ops"] > 300 and sum(x[1] for x in disk["samples"]) == disk["read"], {k: disk[k] for k in ("read", "written", "ops", "busy_ms")})
 machine, kills = rec["memory"], rec.get("oom_kills", [])
 phys = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
 check("machine's memory", machine["total"] == phys and 500 * MB < machine["peak"] < phys, f"{machine['peak'] / MB:.0f} of {phys / MB:.0f} MB")

@@ -24,6 +24,7 @@ volatile const bool daemon_mode;
 struct stat {
 	__u64 cpu, runq, io, sleep; /* ns, summed over threads */
 	__u64 rx, tx, rx_local, tx_local;
+	__u64 disk_read, disk_written;
 	__u64 peak; /* pages, only set for processes, as they exit */
 };
 struct pkey { __u64 start; __u32 tgid; __u32 pad; };
@@ -32,7 +33,7 @@ struct conn { __u64 rx, tx, first, last; };
 struct cpu_cur { __u64 ts; __u32 tag; __u32 pid; };
 
 enum { ST_RUNNING, ST_RUNNABLE, ST_IO, ST_SLEEP };
-struct tinfo { __u64 ts; __u32 tag; __u32 state; };
+struct tinfo { __u64 ts; __u32 tag; __u32 state; __u64 disk_read, disk_written; /* counted so far */ };
 
 enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
@@ -245,9 +246,37 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 	return 0;
 }
 
+/* The kernel counts reads that go to a disk, and writes once a program has
+ * made them, even if they are saved later. Adds what is new for this thread. */
+static __always_inline void count_disk(struct task_struct *t, struct tinfo *ti)
+{
+	if (!bpf_core_field_exists(t->ioac.read_bytes))
+		return;
+	__u64 r = BPF_CORE_READ(t, ioac.read_bytes), w = BPF_CORE_READ(t, ioac.write_bytes);
+	if (r == ti->disk_read && w == ti->disk_written)
+		return;
+	/* The sampler and the thread's own exit can get here at the same time. */
+	__u64 r0 = __sync_lock_test_and_set(&ti->disk_read, r), w0 = __sync_lock_test_and_set(&ti->disk_written, w);
+	r = r > r0 ? r - r0 : 0;
+	w = w > w0 ? w - w0 : 0;
+	struct pkey k = key_of(t);
+	struct stat *a = tag_stat(ti->tag), *b = bpf_map_lookup_elem(&procs, &k);
+	if (a) {
+		add(&a->disk_read, r);
+		add(&a->disk_written, w);
+	}
+	if (b) {
+		add(&b->disk_read, r);
+		add(&b->disk_written, w);
+	}
+}
+
 SEC("tp_btf/sched_process_exit")
 int BPF_PROG(on_exit, struct task_struct *p)
 {
+	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
+	if (ti)
+		count_disk(p, ti);
 	if (BPF_CORE_READ(p, signal, live.counter) != 0)
 		return 0;
 	struct pkey k = key_of(p);
@@ -263,7 +292,6 @@ int BPF_PROG(on_exit, struct task_struct *p)
 	__u64 now = bpf_ktime_get_ns();
 	__u32 cpu = bpf_get_smp_processor_id();
 	struct cpu_cur *c = bpf_map_lookup_elem(&cpus, &cpu);
-	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
 	if (c && c->ts)
 		copy.cpu += now - c->ts; /* the tag gets this at the next switch */
 
@@ -325,10 +353,13 @@ SEC("iter/task")
 int on_mem(struct bpf_iter__task *ctx)
 {
 	struct task_struct *t = ctx->task;
-	if (!t || t->pid != t->tgid)
+	if (!t)
 		return 0;
 	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
 	if (!ti || !ti->tag)
+		return 0;
+	count_disk(t, ti);
+	if (t->pid != t->tgid)
 		return 0;
 	struct mm_struct *mm = BPF_CORE_READ(t, mm);
 	if (!mm)

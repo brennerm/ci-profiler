@@ -38,6 +38,9 @@ for r in reports:
     mem = [s["mem_peak"] / (1 << 20) for s in r["steps"] if s["name"] == "Memory"]
     check("peak memory of a step", mem and 300 <= mem[0] < 330, mem)
     check("machine's memory", rec["memory"]["total"] > rec["memory"]["peak"] > 300 << 20, {k: rec["memory"][k] for k in ("total", "peak")})
+    written = [s["stat"]["disk_written"] / (1 << 20) for s in r["steps"] if s["name"] == "Disk"]
+    check("bytes a step wrote", written and 100 <= written[0] < 103, written)
+    check("machine's disks", rec["disk"]["read"] + rec["disk"]["written"] > 0 and rec["disk"]["samples"], {k: rec["disk"][k] for k in ("read", "written", "ops", "busy_ms")})
     run, env = r.get("run") or {}, os.environ
     check("run details", all(run.get(k) == env.get(v) for k, v in {
         "repository": "GITHUB_REPOSITORY", "id": "GITHUB_RUN_ID", "attempt": "GITHUB_RUN_ATTEMPT", "workflow": "GITHUB_WORKFLOW", "commit": "GITHUB_SHA"}.items()), run)

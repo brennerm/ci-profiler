@@ -615,7 +615,7 @@
     {
       "type": "table",
       "title": "By job",
-      "description": "Peak memory is the whole machine's, including containers, in the run that used the most.",
+      "description": "Peak memory is the whole machine's, including containers, in the run that used the most. Downloaded, Disk read and Disk written are averages per run.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -714,6 +714,28 @@
           "instant": true,
           "range": false,
           "format": "table"
+        },
+        {
+          "refId": "R",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_step_disk_read_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / max by (repository, workflow, job_name) (count_over_time(ci_step_disk_read_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "W",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_step_disk_written_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / max by (repository, workflow, job_name) (count_over_time(ci_step_disk_written_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
@@ -737,8 +759,10 @@
               "Value #D": 6,
               "Value #E": 7,
               "Value #F": 8,
-              "Value #M": 9,
-              "Value #N": 10
+              "Value #M": 11,
+              "Value #N": 12,
+              "Value #R": 9,
+              "Value #W": 10
             },
             "renameByName": {}
           }
@@ -747,7 +771,8 @@
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "filterable": true
+            "filterable": false,
+            "minWidth": 100
           }
         },
         "overrides": [
@@ -879,7 +904,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Bytes per run"
+                "value": "Downloaded"
               },
               {
                 "id": "unit",
@@ -891,7 +916,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 160
+                "value": 110
               }
             ]
           },
@@ -913,6 +938,10 @@
                     "url": "/d/ci-overview?${__url_time_range}&var-project=${__data.fields.repository}"
                   }
                 ]
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -934,6 +963,10 @@
                     "url": "/d/ci-overview?${__url_time_range}&var-project=${__data.fields.repository}&var-workflow=${__data.fields.workflow}"
                   }
                 ]
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -955,6 +988,10 @@
                     "url": "/d/ci-overview?${__url_time_range}&var-project=${__data.fields.repository}&var-workflow=${__data.fields.workflow}&var-job_name=${__data.fields.job_name}"
                   }
                 ]
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -1021,6 +1058,54 @@
                 "value": 1
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #R"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Disk read"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #W"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Disk written"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
           }
         ]
       },
@@ -1038,7 +1123,7 @@
     {
       "type": "table",
       "title": "By step",
-      "description": "The rest of a step's time is idle or something else, such as waiting for a server. Peak memory is from the run that used the most.",
+      "description": "The rest of a step's time is idle or something else, such as waiting for a server. Peak memory is from the run that used the most. Downloaded, Disk read and Disk written are averages per run.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1159,6 +1244,28 @@
           "instant": true,
           "range": false,
           "format": "table"
+        },
+        {
+          "refId": "R",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_disk_read_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name, step) (count_over_time(ci_step_disk_read_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "W",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_disk_written_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name, step) (count_over_time(ci_step_disk_written_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
@@ -1186,7 +1293,9 @@
               "Value #G": 10,
               "Value #H": 11,
               "Value #I": 12,
-              "Value #M": 13
+              "Value #M": 15,
+              "Value #R": 13,
+              "Value #W": 14
             },
             "renameByName": {}
           }
@@ -1195,7 +1304,8 @@
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "filterable": true
+            "filterable": false,
+            "minWidth": 100
           }
         },
         "overrides": [
@@ -1219,7 +1329,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 70
+                "value": 55
               }
             ]
           },
@@ -1243,7 +1353,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 105
               }
             ]
           },
@@ -1267,7 +1377,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 100
+                "value": 85
               }
             ]
           },
@@ -1291,7 +1401,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 100
+                "value": 85
               }
             ]
           },
@@ -1315,7 +1425,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 82
+                "value": 75
               },
               {
                 "id": "custom.cellOptions",
@@ -1359,7 +1469,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 88
+                "value": 80
               },
               {
                 "id": "custom.cellOptions",
@@ -1403,7 +1513,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 92
+                "value": 85
               },
               {
                 "id": "custom.cellOptions",
@@ -1435,7 +1545,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Disk"
+                "value": "Disk wait"
               },
               {
                 "id": "unit",
@@ -1447,7 +1557,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 82
+                "value": 85
               },
               {
                 "id": "custom.cellOptions",
@@ -1479,7 +1589,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Bytes per run"
+                "value": "Downloaded"
               },
               {
                 "id": "unit",
@@ -1491,7 +1601,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 120
+                "value": 100
               }
             ]
           },
@@ -1513,6 +1623,10 @@
                     "url": "/d/ci-overview?${__url_time_range}&var-project=${__data.fields.repository}"
                   }
                 ]
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -1534,6 +1648,10 @@
                     "url": "/d/ci-overview?${__url_time_range}&var-project=${__data.fields.repository}&var-workflow=${__data.fields.workflow}"
                   }
                 ]
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -1555,6 +1673,10 @@
                     "url": "/d/ci-overview?${__url_time_range}&var-project=${__data.fields.repository}&var-workflow=${__data.fields.workflow}&var-job_name=${__data.fields.job_name}"
                   }
                 ]
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -1570,7 +1692,11 @@
               },
               {
                 "id": "custom.width",
-                "value": 210
+                "value": 200
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
               }
             ]
           },
@@ -1594,7 +1720,55 @@
               },
               {
                 "id": "custom.width",
-                "value": 125
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #R"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Disk read"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #W"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Disk written"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
               }
             ]
           }
