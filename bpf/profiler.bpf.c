@@ -24,6 +24,7 @@ volatile const bool daemon_mode;
 struct stat {
 	__u64 cpu, runq, io, sleep; /* ns, summed over threads */
 	__u64 rx, tx, rx_local, tx_local;
+	__u64 peak; /* pages, only set for processes, as they exit */
 };
 struct pkey { __u64 start; __u32 tgid; __u32 pad; };
 struct ckey { struct pkey p; __u32 addr[4]; __u16 port; __u16 pad[3]; };
@@ -33,18 +34,24 @@ struct cpu_cur { __u64 ts; __u32 tag; __u32 pid; };
 enum { ST_RUNNING, ST_RUNNABLE, ST_IO, ST_SLEEP };
 struct tinfo { __u64 ts; __u32 tag; __u32 state; };
 
-enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS };
+enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
 struct ev_exec { struct ev_hdr h; __u32 args_len; __u32 is_worker; char file[FILE_LEN]; char args[ARGS_LEN]; };
 struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
+struct ev_oom { struct ev_hdr h; __u32 pid; __u32 pad; };
+/* What one process has in memory now. Read through an iterator, not the queue. */
+struct mem { struct pkey p; __u32 tag; __u32 pad; __u64 pages; };
+
 /* Keeps the event types in BTF, so bpf2go can generate Go structs. */
 const struct ev_fork *_u1 __attribute__((unused));
 const struct ev_exec *_u2 __attribute__((unused));
 const struct ev_exit *_u3 __attribute__((unused));
 const struct ev_dns *_u4 __attribute__((unused));
+const struct ev_oom *_u5 __attribute__((unused));
+const struct mem *_u6 __attribute__((unused));
 
 struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 16 << 20); } events SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 256); __type(key, __u32); __type(value, __u8); } workers SEC(".maps");
@@ -269,6 +276,83 @@ int BPF_PROG(on_exit, struct task_struct *p)
 	e->h.p = k;
 	e->s = copy;
 	e->code = BPF_CORE_READ(p, exit_code);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+static __always_inline __u64 pages(struct mm_struct *mm, int kind)
+{
+	__s64 n = 0;
+	if (!bpf_core_field_exists(mm->rss_stat[0].count))
+		return 0;
+	/* Close enough: the kernel adds each CPU's share only once it is a few dozen pages. */
+	if (kind == MM_FILEPAGES)
+		n = BPF_CORE_READ(mm, rss_stat[MM_FILEPAGES].count);
+	else if (kind == MM_ANONPAGES)
+		n = BPF_CORE_READ(mm, rss_stat[MM_ANONPAGES].count);
+	else
+		n = BPF_CORE_READ(mm, rss_stat[MM_SHMEMPAGES].count);
+	return n > 0 ? n : 0;
+}
+
+/* Memory a process needs for itself: not files, which the kernel can drop and
+ * which processes share. */
+static __always_inline __u64 own_pages(struct mm_struct *mm)
+{
+	return pages(mm, MM_ANONPAGES) + pages(mm, MM_SHMEMPAGES);
+}
+
+/* The last place in an exit where the process still has its memory. */
+SEC("fentry/taskstats_exit")
+int BPF_PROG(on_exit_mem, struct task_struct *t, int group_dead)
+{
+	if (!group_dead)
+		return 0;
+	struct pkey k = key_of(t);
+	struct stat *s = bpf_map_lookup_elem(&procs, &k);
+	struct mm_struct *mm = BPF_CORE_READ(t, mm);
+	if (!s || !mm)
+		return 0;
+	/* The kernel's peak includes files, so take off what it has of those now. */
+	__u64 own = own_pages(mm), high = BPF_CORE_READ(mm, hiwater_rss), file = pages(mm, MM_FILEPAGES);
+	if (bpf_core_field_exists(mm->rss_stat[0].count) && high > file && high - file > own)
+		own = high - file;
+	s->peak = own;
+	return 0;
+}
+
+SEC("iter/task")
+int on_mem(struct bpf_iter__task *ctx)
+{
+	struct task_struct *t = ctx->task;
+	if (!t || t->pid != t->tgid)
+		return 0;
+	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
+	if (!ti || !ti->tag)
+		return 0;
+	struct mm_struct *mm = BPF_CORE_READ(t, mm);
+	if (!mm)
+		return 0;
+	struct mem m = { .p = key_of(t), .tag = ti->tag, .pages = own_pages(mm) };
+	bpf_seq_write(ctx->meta->seq, &m, sizeof(m));
+	return 0;
+}
+
+/* The argument is the PID, or since Linux 6.9 or so the task itself. */
+SEC("raw_tp/mark_victim")
+int on_oom(struct bpf_raw_tracepoint_args *ctx)
+{
+	__u64 arg = ctx->args[0];
+	__u32 pid = arg;
+	if (arg >> 32)
+		pid = BPF_CORE_READ((struct task_struct *)arg, tgid);
+	struct ev_oom *e = RESERVE(struct ev_oom);
+	if (!e)
+		return 0;
+	__builtin_memset(e, 0, sizeof(*e));
+	e->h.type = EV_OOM;
+	e->h.ts = bpf_ktime_get_ns();
+	e->pid = pid;
 	bpf_ringbuf_submit(e, 0);
 	return 0;
 }

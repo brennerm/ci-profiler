@@ -92,6 +92,27 @@ type bpfEvFork struct {
 	IsRoot uint32
 }
 
+type bpfEvOom struct {
+	_ structs.HostLayout
+	H struct {
+		_    structs.HostLayout
+		Type uint32
+		Tag  uint32
+		Ts   uint64
+		P    bpfPkey
+	}
+	Pid uint32
+	Pad uint32
+}
+
+type bpfMem struct {
+	_     structs.HostLayout
+	P     bpfPkey
+	Tag   uint32
+	Pad   uint32
+	Pages uint64
+}
+
 type bpfPkey struct {
 	_     structs.HostLayout
 	Start uint64
@@ -109,6 +130,7 @@ type bpfStat struct {
 	Tx      uint64
 	RxLocal uint64
 	TxLocal uint64
+	Peak    uint64
 }
 
 type bpfTinfo struct {
@@ -131,8 +153,11 @@ const (
 	bpfMapWorkers    = "workers"
 	bpfProgOnExec    = "on_exec"
 	bpfProgOnExit    = "on_exit"
+	bpfProgOnExitMem = "on_exit_mem"
 	bpfProgOnFork    = "on_fork"
 	bpfProgOnIngress = "on_ingress"
+	bpfProgOnMem     = "on_mem"
+	bpfProgOnOom     = "on_oom"
 	bpfProgOnSwitch  = "on_switch"
 	bpfProgOnTcpRecv = "on_tcp_recv"
 	bpfProgOnTcpSend = "on_tcp_send"
@@ -141,6 +166,8 @@ const (
 	bpfVarU2         = "_u2"
 	bpfVarU3         = "_u3"
 	bpfVarU4         = "_u4"
+	bpfVarU5         = "_u5"
+	bpfVarU6         = "_u6"
 	bpfVarDaemonMode = "daemon_mode"
 	bpfVarLostConns  = "lost_conns"
 	bpfVarLostEvents = "lost_events"
@@ -193,8 +220,11 @@ type bpfSpecs struct {
 type bpfProgramSpecs struct {
 	OnExec    *ebpf.ProgramSpec `ebpf:"on_exec"`
 	OnExit    *ebpf.ProgramSpec `ebpf:"on_exit"`
+	OnExitMem *ebpf.ProgramSpec `ebpf:"on_exit_mem"`
 	OnFork    *ebpf.ProgramSpec `ebpf:"on_fork"`
 	OnIngress *ebpf.ProgramSpec `ebpf:"on_ingress"`
+	OnMem     *ebpf.ProgramSpec `ebpf:"on_mem"`
+	OnOom     *ebpf.ProgramSpec `ebpf:"on_oom"`
 	OnSwitch  *ebpf.ProgramSpec `ebpf:"on_switch"`
 	OnTcpRecv *ebpf.ProgramSpec `ebpf:"on_tcp_recv"`
 	OnTcpSend *ebpf.ProgramSpec `ebpf:"on_tcp_send"`
@@ -222,6 +252,8 @@ type bpfVariableSpecs struct {
 	U2         *ebpf.VariableSpec `ebpf:"_u2"`
 	U3         *ebpf.VariableSpec `ebpf:"_u3"`
 	U4         *ebpf.VariableSpec `ebpf:"_u4"`
+	U5         *ebpf.VariableSpec `ebpf:"_u5"`
+	U6         *ebpf.VariableSpec `ebpf:"_u6"`
 	DaemonMode *ebpf.VariableSpec `ebpf:"daemon_mode"`
 	LostConns  *ebpf.VariableSpec `ebpf:"lost_conns"`
 	LostEvents *ebpf.VariableSpec `ebpf:"lost_events"`
@@ -279,6 +311,8 @@ type bpfVariables struct {
 	U2         *ebpf.Variable `ebpf:"_u2"`
 	U3         *ebpf.Variable `ebpf:"_u3"`
 	U4         *ebpf.Variable `ebpf:"_u4"`
+	U5         *ebpf.Variable `ebpf:"_u5"`
+	U6         *ebpf.Variable `ebpf:"_u6"`
 	DaemonMode *ebpf.Variable `ebpf:"daemon_mode"`
 	LostConns  *ebpf.Variable `ebpf:"lost_conns"`
 	LostEvents *ebpf.Variable `ebpf:"lost_events"`
@@ -293,8 +327,11 @@ type bpfVariables struct {
 type bpfPrograms struct {
 	OnExec    *ebpf.Program `ebpf:"on_exec"`
 	OnExit    *ebpf.Program `ebpf:"on_exit"`
+	OnExitMem *ebpf.Program `ebpf:"on_exit_mem"`
 	OnFork    *ebpf.Program `ebpf:"on_fork"`
 	OnIngress *ebpf.Program `ebpf:"on_ingress"`
+	OnMem     *ebpf.Program `ebpf:"on_mem"`
+	OnOom     *ebpf.Program `ebpf:"on_oom"`
 	OnSwitch  *ebpf.Program `ebpf:"on_switch"`
 	OnTcpRecv *ebpf.Program `ebpf:"on_tcp_recv"`
 	OnTcpSend *ebpf.Program `ebpf:"on_tcp_send"`
@@ -305,8 +342,11 @@ func (p *bpfPrograms) Close() error {
 	return _BpfClose(
 		p.OnExec,
 		p.OnExit,
+		p.OnExitMem,
 		p.OnFork,
 		p.OnIngress,
+		p.OnMem,
+		p.OnOom,
 		p.OnSwitch,
 		p.OnTcpRecv,
 		p.OnTcpSend,

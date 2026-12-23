@@ -30,11 +30,13 @@ func TestBuild(t *testing.T) {
 		Procs: []model.Proc{
 			{Parent: -1, Tag: 1, Start: 0, End: 3000, Label: "bash (step script)", Exec: true},
 			{Parent: 0, Tag: 1, Start: 0, End: 2900, Label: "sudo", Exec: true},
-			{Parent: 1, Tag: 1, Start: 10, End: 2900, Label: "npm ci", Tool: true, Exec: true, Stat: model.Stat{CPU: 1e9, RX: 6e6}},
+			{Parent: 1, Tag: 1, Start: 10, End: 2900, Label: "npm ci", Tool: true, Exec: true, TreeMem: 3e8, OOM: true, Stat: model.Stat{CPU: 1e9, RX: 6e6}},
 			{Parent: 2, Tag: 1, Start: 100, End: 2000, Label: "node install.js", Exec: true, Stat: model.Stat{CPU: 1e9, RX: 2e6}},
 			{Parent: -1, Tag: 0, Start: 0, End: 5000, Label: "dockerd", Stat: model.Stat{CPU: 1e9}},
 		},
-		Tags:     []model.Tag{{ID: 1, Action: "__run", EnvOK: true, Root: 0, End: 3000, Stat: model.Stat{CPU: 2e9, RX: 8e6}, Slices: []model.Slice{{100000, 0, 0, 8e6}}}},
+		Tags:     []model.Tag{{ID: 1, Action: "__run", EnvOK: true, Root: 0, End: 3000, Stat: model.Stat{CPU: 2e9, RX: 8e6}, Slices: []model.Slice{{100000, 0, 0, 8e6, 4e8}}}},
+		Memory:   model.Memory{Total: 16e9, Peak: 15e9},
+		OOMKills: []model.OOMKill{{Time: 2900, Label: "npm ci", Proc: 2}, {Label: "java", Proc: -1}},
 		Untagged: model.Stat{CPU: 1e9},
 		Conns:    []model.Conn{{Proc: 2, Host: "registry.npmjs.org", RX: 6e6}, {Proc: 3, Host: "cdn.example.com", RX: 2e6}},
 	}
@@ -52,7 +54,8 @@ func TestBuild(t *testing.T) {
 		t.Errorf("attributed: %v", r.Attributed)
 	}
 	md := r.Markdown()
-	for _, want := range []string{"`npm ci`", "8.0 MB", "`dockerd`", "npm ci (2.9 s) :10, 2900"} {
+	for _, want := range []string{"`npm ci`", "8.0 MB", "`dockerd`", "npm ci (2.9 s) :10, 2900",
+		"400.0 MB |", "300.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}

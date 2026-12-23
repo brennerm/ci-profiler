@@ -1,6 +1,6 @@
 {
   "uid": "ci-overview",
-  "title": "CI overview",
+  "title": "GitHub Actions: overview",
   "tags": [
     "ci-profiler"
   ],
@@ -30,7 +30,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "query_result(group by (repository) (last_over_time(ci_job_duration_seconds{}[$__range])))",
+          "query": "query_result(group by (repository) (last_over_time(ci_job_duration_seconds{platform=\"github\"}[$__range])))",
           "refId": "project"
         },
         "regex": "/repository=\"([^\"]+)\"/",
@@ -57,7 +57,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "query_result(group by (workflow) (last_over_time(ci_job_duration_seconds{repository=~\"$project\"}[$__range])))",
+          "query": "query_result(group by (workflow) (last_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\"}[$__range])))",
           "refId": "workflow"
         },
         "regex": "/workflow=\"([^\"]+)\"/",
@@ -84,7 +84,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "query_result(group by (job_name) (last_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\"}[$__range])))",
+          "query": "query_result(group by (job_name) (last_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\"}[$__range])))",
           "refId": "job_name"
         },
         "regex": "/job_name=\"([^\"]+)\"/",
@@ -125,7 +125,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(count by (repository, workflow) (count by (repository, workflow, run_id, run_attempt) (last_over_time(ci_job_info{repository!=\"\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))))",
+          "expr": "sum(count by (repository, workflow) (count by (repository, workflow, run_id, run_attempt) (last_over_time(ci_job_info{repository!=\"\",platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -171,7 +171,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(count_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum(count_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -217,7 +217,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum(sum_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -263,7 +263,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(ci_step_cpu_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum(sum_over_time(ci_step_cpu_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -309,7 +309,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(ci_step_received_bytes{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum(sum_over_time(ci_step_received_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -356,7 +356,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count by (repository, workflow) (count by (repository, workflow, run_id, run_attempt) (last_over_time(ci_job_info{repository!=\"\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])))",
+          "expr": "count by (repository, workflow) (count by (repository, workflow, run_id, run_attempt) (last_over_time(ci_job_info{repository!=\"\",platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -367,7 +367,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow) (sum_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow) (sum_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -378,7 +378,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow) (sum_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow) (count_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow) (sum_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow) (count_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -389,7 +389,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow) (sum_over_time(ci_step_cpu_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow) (sum_over_time(ci_step_cpu_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -400,7 +400,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow) (sum_over_time(ci_step_received_bytes{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow) (sum_over_time(ci_step_received_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -615,7 +615,7 @@
     {
       "type": "table",
       "title": "By job",
-      "description": "",
+      "description": "Peak memory is the whole machine's, including containers, in the run that used the most.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -633,7 +633,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name) (count_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name) (count_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -644,7 +644,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -655,7 +655,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name) (avg_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name) (avg_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -666,7 +666,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (repository, workflow, job_name) (quantile_over_time(0.95, ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "max by (repository, workflow, job_name) (quantile_over_time(0.95, ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -677,7 +677,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_step_cpu_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name) (sum_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_step_cpu_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name) (sum_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -688,7 +688,29 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_step_received_bytes{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name) (count_over_time(ci_job_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name) (sum_over_time(ci_step_received_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name) (count_over_time(ci_job_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "M",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (repository, workflow, job_name) (max_over_time(ci_job_peak_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "N",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (repository, workflow, job_name) (max_over_time((ci_job_peak_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"} / ci_job_total_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"})[$__range:]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -714,7 +736,9 @@
               "Value #C": 5,
               "Value #D": 6,
               "Value #E": 7,
-              "Value #F": 8
+              "Value #F": 8,
+              "Value #M": 9,
+              "Value #N": 10
             },
             "renameByName": {}
           }
@@ -933,6 +957,70 @@
                 ]
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #M"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Peak memory"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #N"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Of machine"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              }
+            ]
           }
         ]
       },
@@ -950,7 +1038,7 @@
     {
       "type": "table",
       "title": "By step",
-      "description": "The rest of a step's time is idle or something else, such as waiting for a server.",
+      "description": "The rest of a step's time is idle or something else, such as waiting for a server. Peak memory is from the run that used the most.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -968,7 +1056,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (count_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (count_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -979,7 +1067,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -990,7 +1078,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (avg_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (avg_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1001,7 +1089,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (repository, workflow, job_name, step) (quantile_over_time(0.95, ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "max by (repository, workflow, job_name, step) (quantile_over_time(0.95, ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1012,7 +1100,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"cpu\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"cpu\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1023,7 +1111,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"network\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"network\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1034,7 +1122,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"cpu_wait\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"cpu_wait\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1045,7 +1133,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"disk\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_time_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\",activity=\"disk\"}[$__range])) / sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1056,7 +1144,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_received_bytes{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name, step) (count_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "expr": "sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_received_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range])) / sum by (repository, workflow, job_name, step) (count_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "M",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (repository, workflow, job_name, step) (max_over_time(ci_step_peak_memory_bytes{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"
@@ -1086,7 +1185,8 @@
               "Value #F": 9,
               "Value #G": 10,
               "Value #H": 11,
-              "Value #I": 12
+              "Value #I": 12,
+              "Value #M": 13
             },
             "renameByName": {}
           }
@@ -1215,7 +1315,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 90
+                "value": 82
               },
               {
                 "id": "custom.cellOptions",
@@ -1259,7 +1359,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 90
+                "value": 88
               },
               {
                 "id": "custom.cellOptions",
@@ -1303,7 +1403,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 90
+                "value": 92
               },
               {
                 "id": "custom.cellOptions",
@@ -1347,7 +1447,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 90
+                "value": 82
               },
               {
                 "id": "custom.cellOptions",
@@ -1391,7 +1491,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 150
+                "value": 120
               }
             ]
           },
@@ -1470,7 +1570,31 @@
               },
               {
                 "id": "custom.width",
-                "value": 280
+                "value": 210
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #M"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Peak memory"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 125
               }
             ]
           }
@@ -1533,7 +1657,7 @@
             "uid": "prometheus"
           },
           "legendFormat": "{{repository}} / {{workflow}} / {{job_name}} / {{step}}",
-          "expr": "avg by (repository, workflow, job_name, step) (avg_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__interval])) and on (repository, workflow, job_name, step) topk(10, sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range] @ end())))"
+          "expr": "avg by (repository, workflow, job_name, step) (avg_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__interval])) and on (repository, workflow, job_name, step) topk(10, sum by (repository, workflow, job_name, step) (sum_over_time(ci_step_duration_seconds{platform=\"github\",repository=~\"$project\",workflow=~\"$workflow\",job_name=~\"$job_name\"}[$__range] @ end())))"
         }
       ]
     }

@@ -1,6 +1,6 @@
 {
   "uid": "ci-job",
-  "title": "CI job profile",
+  "title": "GitHub Actions: single job",
   "tags": [
     "ci-profiler"
   ],
@@ -21,7 +21,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "query_result(group by (repository) (last_over_time(ci_job_info{repository!=\"\"}[60d] offset -30d)))",
+          "query": "query_result(group by (repository) (last_over_time(ci_job_info{platform=\"github\",repository!=\"\"}[60d] offset -30d)))",
           "refId": "project"
         },
         "regex": "/repository=\"([^\"]+)\"/",
@@ -48,7 +48,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "query_result(group by (job_id) (last_over_time(ci_job_info{repository=~\"$project\"}[60d] offset -30d)))",
+          "query": "query_result(group by (job_id) (last_over_time(ci_job_info{platform=\"github\",repository=~\"$project\"}[60d] offset -30d)))",
           "refId": "job"
         },
         "regex": "/job_id=\"([^\"]+)\"/",
@@ -64,7 +64,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "query_result(group by (trace_id) (last_over_time(ci_job_info{job_id=\"$job\"}[60d] offset -30d)))",
+          "query": "query_result(group by (trace_id) (last_over_time(ci_job_info{platform=\"github\",job_id=\"$job\"}[60d] offset -30d)))",
           "refId": "trace"
         },
         "regex": "/trace_id=\"([^\"]+)\"/",
@@ -97,7 +97,7 @@
           "instant": true,
           "range": false,
           "format": "table",
-          "expr": "max by (repository, workflow, branch, run_id, run_attempt, job_name, job_id, from_ms, to_ms, run_url) (last_over_time(ci_job_info{repository=~\"$project\"}[60d] offset -30d))"
+          "expr": "max by (repository, workflow, branch, run_id, run_attempt, job_name, job_id, from_ms, to_ms, run_url) (last_over_time(ci_job_info{platform=\"github\",repository=~\"$project\"}[60d] offset -30d))"
         }
       ],
       "transformations": [
@@ -496,6 +496,96 @@
           },
           "expr": "sum by (step) (sum_over_time(ci_step_disk_waiting_threads{job_id=\"$job\"}[$__interval])) * 100 / $__interval_ms",
           "legendFormat": "{{step}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory",
+      "description": "Per step: what its processes hold themselves, without files. The line is the whole machine, including containers.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 35,
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "whole machine"
+            },
+            "properties": [
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time(ci_step_memory_bytes{job_id=\"$job\"}[$__interval])",
+          "legendFormat": "{{step}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time(ci_machine_memory_bytes{job_id=\"$job\"}[$__interval])",
+          "legendFormat": "whole machine"
         }
       ]
     }

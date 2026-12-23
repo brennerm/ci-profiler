@@ -1,6 +1,6 @@
 # CI profiler
 
-A GitHub Action that shows which commands use the time, CPU and network of each step in a job. It records processes with eBPF, so nothing in your steps has to change.
+A GitHub Action that shows which commands use the time, CPU, memory and network of each step in a job. It records processes with eBPF, so nothing in your steps has to change.
 
 **Status: proof of concept.** There is no release yet.
 
@@ -18,7 +18,7 @@ steps:
   - run: npm ci
 ```
 
-The job summary then shows time per step, the longest commands, downloads by command and host, and a timeline. The full data is in the `ci-profile-<job id>` artifact. If the profiler fails, it prints a warning and your job carries on.
+The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline. The full data is in the `ci-profile-<job id>` artifact. If the profiler fails, it prints a warning and your job carries on.
 
 ## Self-hosted runners
 
@@ -47,6 +47,8 @@ Don't attach a self-hosted runner to a public repository permanently: pull reque
 - Linux VMs only (x86-64 and ARM64): GitHub-hosted `ubuntu-*`, but not `ubuntu-slim`, and not jobs with `container:`.
 - Nothing before the profiler's own step is recorded.
 - Docker containers and image builds are started by the Docker daemon, so they show as "not matched" instead of under their step.
+- Memory per step is what its processes hold themselves, without files. Pages that forked processes share count more than once. If the whole VM runs out of memory and dies, there is no report.
+- Memory per step and command needs Linux 6.2 or newer. On older kernels, only the machine's memory is shown.
 - Downloads cover TCP only, not HTTP/3.
 - "Busy", "Network" and so on are estimates: each 100 ms of a step gets one label.
 
@@ -63,7 +65,7 @@ Nothing is sent anywhere except to the job's own summary and artifact.
 
 ## Viewing profiles in Grafana
 
-This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded. Each job becomes a trace of its steps and processes, with graphs of CPU, downloads and waiting.
+This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, downloads and waiting.
 
 ```sh
 make viz
