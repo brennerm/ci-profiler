@@ -14,33 +14,62 @@
   "templating": {
     "list": [
       {
-        "name": "job",
-        "label": "Job ID",
+        "name": "project",
         "type": "query",
         "datasource": {
           "type": "prometheus",
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(ci_job_info, job_id)",
-          "refId": "j"
+          "query": "query_result(group by (repository) (last_over_time(ci_job_info{repository!=\"\"}[60d] offset -30d)))",
+          "refId": "project"
         },
+        "regex": "/repository=\"([^\"]+)\"/",
         "refresh": 2,
+        "label": "Project",
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(group by (job_id) (last_over_time(ci_job_info{repository=~\"$project\"}[60d] offset -30d)))",
+          "refId": "job"
+        },
+        "regex": "/job_id=\"([^\"]+)\"/",
+        "refresh": 2,
+        "label": "Job ID",
         "sort": 4
       },
       {
         "name": "trace",
         "type": "query",
-        "hide": 2,
         "datasource": {
           "type": "prometheus",
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(ci_job_info{job_id=\"$job\"}, trace_id)",
-          "refId": "t"
+          "query": "query_result(group by (trace_id) (last_over_time(ci_job_info{job_id=\"$job\"}[60d] offset -30d)))",
+          "refId": "trace"
         },
-        "refresh": 2
+        "regex": "/trace_id=\"([^\"]+)\"/",
+        "refresh": 2,
+        "hide": 2
       }
     ]
   },
@@ -68,7 +97,7 @@
           "instant": true,
           "range": false,
           "format": "table",
-          "expr": "max by (repository, workflow, branch, run_id, run_attempt, job_name, job_id, from_ms, to_ms, run_url) (last_over_time(ci_job_info[60d] offset -30d))"
+          "expr": "max by (repository, workflow, branch, run_id, run_attempt, job_name, job_id, from_ms, to_ms, run_url) (last_over_time(ci_job_info{repository=~\"$project\"}[60d] offset -30d))"
         }
       ],
       "transformations": [
@@ -106,7 +135,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Repository"
+                "value": "Project"
               }
             ]
           },
@@ -191,7 +220,7 @@
                 "value": [
                   {
                     "title": "Open this job",
-                    "url": "/d/ci-job?var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
+                    "url": "/d/ci-job?${project:queryparam}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
                   }
                 ]
               }
@@ -216,7 +245,7 @@
                 "value": [
                   {
                     "title": "Open this job",
-                    "url": "/d/ci-job?var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
+                    "url": "/d/ci-job?${project:queryparam}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
                   }
                 ]
               }
