@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,18 +43,30 @@ type tagState struct {
 	stopped bool
 }
 
+// job is what has been recorded for one worker.
+type job struct {
+	rec    model.Recording
+	worker uint32
+	t0     uint64  // CLOCK_MONOTONIC at the start
+	base   bpfStat // tag 0 at the start
+	lost0  model.Lost
+	cpu0   uint64 // the agent's own CPU time at the start
+	procs  []model.Proc
+	byKey  map[bpfPkey]int
+	byPID  map[uint32]int
+	tags   []*tagState
+}
+
 type recorder struct {
 	objs  bpfObjects
 	links []link.Link
-	t0    uint64 // CLOCK_MONOTONIC at the start
 
-	mu    sync.Mutex
-	procs []model.Proc
-	byKey map[bpfPkey]int
-	byPID map[uint32]int
-	tags  []*tagState
-	byTag map[uint32]*tagState
-	dns   map[netip.Addr][]dnsName
+	mu     sync.Mutex
+	only   *job            // when recording a single job from inside
+	jobs   map[uint32]*job // by worker, in daemon mode
+	byTag  map[uint32]*job
+	dns    map[netip.Addr][]dnsName
+	onDone func(*model.Recording)
 }
 
 type dnsName struct {
@@ -70,22 +83,79 @@ func mono() uint64 {
 // Record profiles the children of worker until ctx ends. ready is called once
 // every program is attached.
 func Record(ctx context.Context, worker int, ready func() error) (*model.Recording, error) {
-	_ = rlimit.RemoveMemlock()
-	r := &recorder{byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}, byTag: map[uint32]*tagState{}, dns: map[netip.Addr][]dnsName{}}
-	if err := r.load(worker); err != nil {
+	r := newRecorder()
+	if err := r.load(false); err != nil {
 		return nil, err
 	}
 	defer r.close()
-	r.t0 = mono()
-	rec := &model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: time.Now().UTC(), SliceMS: float64(slice.Milliseconds())}
-	var u unix.Utsname
-	if unix.Uname(&u) == nil {
-		rec.Kernel = unix.ByteSliceToString(u.Release[:])
+	r.only = r.newJob(uint32(worker), mono())
+	if err := r.objs.Workers.Put(uint32(worker), uint8(1)); err != nil {
+		return nil, err
 	}
-
-	rd, err := ringbuf.NewReader(r.objs.Events)
+	if err := r.attach(); err != nil {
+		return nil, err
+	}
+	end, err := r.run(ctx, ready)
 	if err != nil {
 		return nil, err
+	}
+	return r.finish(r.only, end), nil
+}
+
+// Daemon records every job of every runner on this machine until ctx ends.
+// done gets each recording when its job has finished, and must not block.
+// Jobs that were already running are left out.
+func Daemon(ctx context.Context, ready func() error, done func(*model.Recording)) error {
+	r := newRecorder()
+	if err := r.load(true); err != nil {
+		return err
+	}
+	defer r.close()
+	r.onDone = done
+	if err := r.attach(); err != nil {
+		return err
+	}
+	_, err := r.run(ctx, ready)
+	return err
+}
+
+func newRecorder() *recorder {
+	return &recorder{jobs: map[uint32]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
+}
+
+func (r *recorder) newJob(worker uint32, t0 uint64) *job {
+	j := &job{worker: worker, t0: t0, cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}}
+	started := time.Now().Add(-time.Duration(mono() - t0)).UTC()
+	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(slice.Milliseconds())}
+	var u unix.Utsname
+	if unix.Uname(&u) == nil {
+		j.rec.Kernel = unix.ByteSliceToString(u.Release[:])
+	}
+	_ = r.objs.Tags.Lookup(uint32(0), &j.base)
+	return j
+}
+
+func (r *recorder) lost() (l model.Lost) {
+	_ = r.objs.LostEvents.Get(&l.Events)
+	_ = r.objs.LostProcs.Get(&l.Procs)
+	_ = r.objs.LostConns.Get(&l.Conns)
+	_ = r.objs.LostTags.Get(&l.Tags)
+	return l
+}
+
+func ownCPU() uint64 {
+	var ru unix.Rusage
+	if unix.Getrusage(unix.RUSAGE_SELF, &ru) != nil {
+		return 0
+	}
+	return uint64(ru.Utime.Nano() + ru.Stime.Nano())
+}
+
+// run collects until ctx ends, and returns when that was.
+func (r *recorder) run(ctx context.Context, ready func() error) (uint64, error) {
+	rd, err := ringbuf.NewReader(r.objs.Events)
+	if err != nil {
+		return 0, err
 	}
 	defer rd.Close()
 	done := make(chan struct{})
@@ -94,7 +164,7 @@ func Record(ctx context.Context, worker int, ready func() error) (*model.Recordi
 		var rr ringbuf.Record
 		for {
 			if err := rd.ReadInto(&rr); err != nil {
-				return // deadline passed or closed
+				return // closed
 			}
 			r.mu.Lock()
 			r.handle(rr.RawSample)
@@ -102,7 +172,7 @@ func Record(ctx context.Context, worker int, ready func() error) (*model.Recordi
 		}
 	}()
 	if err := ready(); err != nil {
-		return nil, err
+		return 0, err
 	}
 
 	tick := time.NewTicker(slice)
@@ -125,15 +195,16 @@ func Record(ctx context.Context, worker int, ready func() error) (*model.Recordi
 	}
 	rd.Close()
 	<-done
-	return r.finish(rec, end)
+	return end, nil
 }
 
-func (r *recorder) load(worker int) error {
+func (r *recorder) load(daemon bool) error {
+	_ = rlimit.RemoveMemlock()
 	spec, err := loadBpf()
 	if err != nil {
 		return err
 	}
-	if err := spec.Variables[bpfVarWorkerTgid].Set(uint32(worker)); err != nil {
+	if err := spec.Variables[bpfVarDaemonMode].Set(daemon); err != nil {
 		return err
 	}
 	if err := spec.LoadAndAssign(&r.objs, nil); err != nil {
@@ -143,6 +214,10 @@ func (r *recorder) load(worker int) error {
 		}
 		return fmt.Errorf("load: %w", err)
 	}
+	return r.objs.Tags.Put(uint32(0), bpfStat{})
+}
+
+func (r *recorder) attach() error {
 	for name, p := range map[string]*ebpf.Program{
 		"sched_switch": r.objs.OnSwitch, "sched_wakeup": r.objs.OnWakeup,
 		"exec": r.objs.OnExec, "exit": r.objs.OnExit,
@@ -151,7 +226,6 @@ func (r *recorder) load(worker int) error {
 	} {
 		l, err := link.AttachTracing(link.TracingOptions{Program: p})
 		if err != nil {
-			r.close()
 			return fmt.Errorf("attach %s: %w", name, err)
 		}
 		r.links = append(r.links, l)
@@ -180,7 +254,7 @@ func (r *recorder) close() {
 	r.objs.Close()
 }
 
-func (r *recorder) ms(ts uint64) float64 {
+func (r *job) ms(ts uint64) float64 {
 	if ts < r.t0 {
 		return 0
 	}
@@ -191,39 +265,75 @@ func (r *recorder) handle(b []byte) {
 	switch binary.LittleEndian.Uint32(b) {
 	case evFork:
 		var e bpfEvFork
-		if decode(b, &e) {
-			i := r.proc(e.H.P, e.H.Tag, e.H.Ts, int(e.Ppid))
-			if e.IsRoot != 0 {
-				t := &tagState{Tag: model.Tag{ID: int(e.H.Tag), Root: i, Start: r.ms(e.H.Ts)}}
-				r.tags = append(r.tags, t)
-				r.byTag[e.H.Tag] = t
+		if !decode(b, &e) {
+			return
+		}
+		if e.IsRoot != 0 {
+			j := r.only
+			if j == nil {
+				j = r.jobs[e.Ppid]
 			}
+			if j == nil { // the worker's own event got lost
+				_ = r.objs.Tags.Delete(e.H.Tag)
+				return
+			}
+			r.byTag[e.H.Tag] = j
+			i := j.proc(e.H.P, e.H.Tag, e.H.Ts, int(e.Ppid))
+			j.tags = append(j.tags, &tagState{Tag: model.Tag{ID: int(e.H.Tag), Root: i, Start: j.ms(e.H.Ts)}})
+		} else if j := r.jobOf(e.H.Tag); j != nil {
+			j.proc(e.H.P, e.H.Tag, e.H.Ts, int(e.Ppid))
 		}
 	case evExec:
 		var e bpfEvExec
-		if decode(b, &e) {
-			i := r.proc(e.H.P, e.H.Tag, e.H.Ts, -1)
-			if t := r.byTag[e.H.Tag]; t != nil && t.Root == i && !t.EnvOK {
-				t.Action, t.EnvOK = githubAction(int(e.H.P.Tgid))
-			}
-			p := &r.procs[i]
-			p.Exec = true
-			p.Label, p.Tool = detect.Command(cstr(e.File[:]), splitArgs(e.Args[:], e.ArgsLen))
+		if !decode(b, &e) {
+			return
 		}
+		if e.IsWorker != 0 {
+			r.jobs[e.H.P.Tgid] = r.newJob(e.H.P.Tgid, e.H.Ts)
+			return
+		}
+		j := r.jobOf(e.H.Tag)
+		if j == nil {
+			return
+		}
+		i := j.proc(e.H.P, e.H.Tag, e.H.Ts, -1)
+		if t := j.tag(e.H.Tag); t != nil && t.Root == i && !t.EnvOK {
+			var env map[string]string
+			env, t.EnvOK = githubEnv(int(e.H.P.Tgid))
+			t.Action = env["GITHUB_ACTION"]
+			if r.only == nil && j.rec.GitHub == nil && env["GITHUB_RUN_ID"] != "" {
+				delete(env, "GITHUB_ACTION")
+				j.rec.GitHub = env
+			}
+		}
+		p := &j.procs[i]
+		p.Exec = true
+		p.Label, p.Tool = detect.Command(cstr(e.File[:]), splitArgs(e.Args[:], e.ArgsLen))
 	case evExit:
 		var e bpfEvExit
-		if decode(b, &e) {
-			i := r.proc(e.H.P, e.H.Tag, e.H.Ts, -1)
-			p := &r.procs[i]
-			p.End, p.Running = r.ms(e.H.Ts), false
-			p.Exit = int(e.Code >> 8 & 0xff)
-			if s := e.Code & 0x7f; s != 0 {
-				p.Exit = 128 + int(s)
-			}
-			p.Stat = stat(e.S)
-			if t := r.byTag[e.H.Tag]; t != nil && t.Root == i {
-				t.End, t.stopped = p.End, true
-			}
+		if !decode(b, &e) {
+			return
+		}
+		if j := r.jobs[e.H.P.Tgid]; j != nil && e.H.Tag == 0 {
+			r.sample()
+			delete(r.jobs, j.worker)
+			r.onDone(r.finish(j, e.H.Ts))
+			return
+		}
+		j := r.jobOf(e.H.Tag)
+		if j == nil {
+			return
+		}
+		i := j.proc(e.H.P, e.H.Tag, e.H.Ts, -1)
+		p := &j.procs[i]
+		p.End, p.Running = j.ms(e.H.Ts), false
+		p.Exit = int(e.Code >> 8 & 0xff)
+		if s := e.Code & 0x7f; s != 0 {
+			p.Exit = 128 + int(s)
+		}
+		p.Stat = stat(e.S)
+		if t := j.tag(e.H.Tag); t != nil && t.Root == i {
+			t.End, t.stopped = p.End, true
 		}
 	case evDNS:
 		var e bpfEvDns
@@ -233,12 +343,30 @@ func (r *recorder) handle(b []byte) {
 	}
 }
 
+// jobOf returns the job a tag belongs to. A single recording also takes
+// everything untagged.
+func (r *recorder) jobOf(tag uint32) *job {
+	if r.only != nil {
+		return r.only
+	}
+	return r.byTag[tag]
+}
+
+func (j *job) tag(id uint32) *tagState {
+	for _, t := range j.tags {
+		if t.ID == int(id) {
+			return t
+		}
+	}
+	return nil
+}
+
 func decode(b []byte, v any) bool {
 	return binary.Read(bytes.NewReader(b), binary.LittleEndian, v) == nil
 }
 
 // proc returns the index of a process, adding it if it is new.
-func (r *recorder) proc(k bpfPkey, tag uint32, ts uint64, ppid int) int {
+func (r *job) proc(k bpfPkey, tag uint32, ts uint64, ppid int) int {
 	if i, ok := r.byKey[k]; ok {
 		return i
 	}
@@ -258,18 +386,26 @@ func (r *recorder) proc(k bpfPkey, tag uint32, ts uint64, ppid int) int {
 	return i
 }
 
-// githubAction reads one variable and drops the rest, which may hold secrets.
-func githubAction(pid int) (string, bool) {
+// The only variables that are kept. The runner sets them, and none is secret.
+var envNames = []string{
+	"GITHUB_ACTION", "GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_WORKFLOW", "GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+	"GITHUB_EVENT_NAME", "GITHUB_HEAD_REF", "GITHUB_REF_NAME", "GITHUB_SHA", "RUNNER_NAME",
+}
+
+// githubEnv reads those variables and drops the rest, which may hold secrets.
+func githubEnv(pid int) (map[string]string, bool) {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
 	if err != nil || len(b) == 0 {
-		return "", false
+		return nil, false
 	}
+	env := map[string]string{}
 	for _, kv := range bytes.Split(b, []byte{0}) {
-		if v, ok := bytes.CutPrefix(kv, []byte("GITHUB_ACTION=")); ok {
-			return string(v), true
+		k, v, _ := bytes.Cut(kv, []byte{'='})
+		if slices.Contains(envNames, string(k)) {
+			env[string(k)] = string(v)
 		}
 	}
-	return "", true
+	return env, true
 }
 
 func (r *recorder) answer(ts uint64, b []byte) {
@@ -328,38 +464,60 @@ func (r *recorder) sample() {
 			running[c.Tag] += now - c.Ts
 		}
 	}
-	for _, t := range r.tags {
-		var s bpfStat
-		if r.objs.Tags.Lookup(uint32(t.ID), &s) != nil {
-			continue
+	sampleJob := func(j *job) {
+		for _, t := range j.tags {
+			var s bpfStat
+			if r.objs.Tags.Lookup(uint32(t.ID), &s) != nil {
+				continue
+			}
+			s.Cpu += running[uint32(t.ID)]
+			t.Slices = append(t.Slices, model.Slice{
+				sub(s.Cpu, t.last.Cpu) / 1000, sub(s.Runq, t.last.Runq) / 1000,
+				sub(s.Io, t.last.Io) / 1000, sub(s.Rx, t.last.Rx),
+			})
+			s.Cpu = max(s.Cpu, t.last.Cpu)
+			t.last = s
 		}
-		s.Cpu += running[uint32(t.ID)]
-		t.Slices = append(t.Slices, model.Slice{
-			sub(s.Cpu, t.last.Cpu) / 1000, sub(s.Runq, t.last.Runq) / 1000,
-			sub(s.Io, t.last.Io) / 1000, sub(s.Rx, t.last.Rx),
-		})
-		s.Cpu = max(s.Cpu, t.last.Cpu)
-		t.last = s
+	}
+	if r.only != nil {
+		sampleJob(r.only)
+	}
+	for _, j := range r.jobs {
+		sampleJob(j)
 	}
 }
 
-func (r *recorder) finish(rec *model.Recording, end uint64) (*model.Recording, error) {
-	rec.Duration = r.ms(end)
+// finish completes a job's recording and frees what the kernel kept for it.
+func (r *recorder) finish(j *job, end uint64) *model.Recording {
+	rec := &j.rec
+	rec.Daemon = r.only == nil
+	rec.Duration = j.ms(end)
 
 	var k bpfPkey
 	var s bpfStat
-	for it := r.objs.Procs.Iterate(); it.Next(&k, &s); {
-		if _, known := r.byKey[k]; !known && s.Cpu < 1e6 && s.Rx == 0 {
-			continue // idle processes that were already there
+	if rec.Daemon {
+		for k, i := range j.byKey {
+			if j.procs[i].Running { // outlived the job
+				if r.objs.Procs.Lookup(k, &s) == nil {
+					j.procs[i].Stat = stat(s)
+				}
+				_ = r.objs.Procs.Delete(k)
+			}
 		}
-		r.procs[r.proc(k, 0, r.t0, -1)].Stat = stat(s)
-	}
-	for i := range r.procs {
-		if r.procs[i].Running {
-			r.procs[i].End = rec.Duration
+	} else {
+		for it := r.objs.Procs.Iterate(); it.Next(&k, &s); {
+			if _, known := j.byKey[k]; !known && s.Cpu < 1e6 && s.Rx == 0 {
+				continue // idle processes that were already there
+			}
+			j.procs[j.proc(k, 0, j.t0, -1)].Stat = stat(s)
 		}
 	}
-	for _, t := range r.tags {
+	for i := range j.procs {
+		if j.procs[i].Running {
+			j.procs[i].End = rec.Duration
+		}
+	}
+	for _, t := range j.tags {
 		if r.objs.Tags.Lookup(uint32(t.ID), &s) == nil {
 			t.Stat = stat(s)
 		}
@@ -373,26 +531,46 @@ func (r *recorder) finish(rec *model.Recording, end uint64) (*model.Recording, e
 		rec.Tags = append(rec.Tags, t.Tag)
 	}
 	if r.objs.Tags.Lookup(uint32(0), &s) == nil {
-		rec.Untagged = stat(s)
+		rec.Untagged = model.Stat{CPU: sub(s.Cpu, j.base.Cpu), RX: sub(s.Rx, j.base.Rx), TX: sub(s.Tx, j.base.Tx),
+			RXLocal: sub(s.RxLocal, j.base.RxLocal), TXLocal: sub(s.TxLocal, j.base.TxLocal)}
 	}
 	var ck bpfCkey
 	var c bpfConn
+	var used []bpfCkey
 	for it := r.objs.Conns.Iterate(); it.Next(&ck, &c); {
+		i, known := j.byKey[ck.P]
+		if !known {
+			if rec.Daemon {
+				continue // another job's
+			}
+			i = j.proc(ck.P, 0, c.First, -1)
+		}
+		used = append(used, ck)
 		rec.Conns = append(rec.Conns, model.Conn{
-			Proc: r.proc(ck.P, 0, c.First, -1), Host: r.host(ck.Addr, c.First), Port: int(ck.Port),
-			RX: c.Rx, TX: c.Tx, First: r.ms(c.First), Last: r.ms(c.Last),
+			Proc: i, Host: r.host(ck.Addr, c.First), Port: int(ck.Port),
+			RX: c.Rx, TX: c.Tx, First: j.ms(c.First), Last: j.ms(c.Last),
 		})
 	}
-	rec.Procs = r.procs
-	_ = r.objs.LostEvents.Get(&rec.Lost.Events)
-	_ = r.objs.LostProcs.Get(&rec.Lost.Procs)
-	_ = r.objs.LostConns.Get(&rec.Lost.Conns)
-	_ = r.objs.LostTags.Get(&rec.Lost.Tags)
-	var ru unix.Rusage
-	if unix.Getrusage(unix.RUSAGE_SELF, &ru) == nil {
-		rec.AgentCPU = uint64(ru.Utime.Nano() + ru.Stime.Nano())
+	rec.Procs = j.procs
+	now := r.lost()
+	rec.Lost = model.Lost{Events: now.Events - j.lost0.Events, Procs: now.Procs - j.lost0.Procs, Conns: now.Conns - j.lost0.Conns, Tags: now.Tags - j.lost0.Tags}
+	rec.AgentCPU = sub(ownCPU(), j.cpu0)
+
+	if rec.Daemon {
+		for _, t := range j.tags {
+			_ = r.objs.Tags.Delete(uint32(t.ID))
+			delete(r.byTag, uint32(t.ID))
+		}
+		for _, ck := range used {
+			_ = r.objs.Conns.Delete(ck)
+		}
+		for ip, l := range r.dns { // programs look names up again within an hour
+			if l[len(l)-1].at+uint64(time.Hour) < end {
+				delete(r.dns, ip)
+			}
+		}
 	}
-	return rec, nil
+	return rec
 }
 
 func stat(s bpfStat) model.Stat {

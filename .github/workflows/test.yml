@@ -28,6 +28,8 @@ jobs:
         with: { name: agent, path: bin }
       - run: chmod +x bin/*
       - run: sudo env "PATH=$PATH" python3 test/integration.py bin/agent-linux-amd64
+      - if: ${{ !cancelled() }}
+        run: sudo python3 test/daemon.py bin/agent-linux-amd64
 
   overhead:
     needs: build

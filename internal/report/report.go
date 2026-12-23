@@ -335,7 +335,11 @@ func (r *Report) Markdown() string {
 	r.timeline(p)
 
 	p("\n<details><summary>Data quality</summary>\n")
-	p("- %.1f%% of the job's CPU time was matched to a step's processes.", 100*r.Attributed)
+	if rec.Daemon {
+		p("- Meanwhile, everything else on the machine used %s of CPU. That includes Docker containers and the runner itself.", dur(float64(rec.Untagged.CPU)/1e6))
+	} else {
+		p("- %.1f%% of the job's CPU time was matched to a step's processes.", 100*r.Attributed)
+	}
 	if len(r.Untagged) > 0 {
 		var l []string
 		for _, u := range r.Untagged[:min(6, len(r.Untagged))] {

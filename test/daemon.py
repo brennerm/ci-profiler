@@ -1,0 +1,84 @@
+"""Runs two jobs at once, as two self-hosted runners would, and checks that the
+daemon tells them apart without help from the workflow. Needs root."""
+import http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
+
+AGENT, HERE = os.path.abspath(sys.argv[1]), os.path.dirname(os.path.abspath(__file__))
+SECRET = "hunter2-do-not-leak"
+tmp = tempfile.mkdtemp()
+out = f"{tmp}/reports"
+failed = []
+
+
+def check(name, ok, detail=""):
+    print(("ok    " if ok else "FAIL  ") + name, detail)
+    if not ok:
+        failed.append(name)
+
+
+started = {}
+
+
+class Api(http.server.BaseHTTPRequestHandler):  # GitHub's list of a run's jobs
+    def do_GET(self):
+        iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+        jobs = [{"id": 100 + n, "name": f"job {n}", "runner_name": f"runner-{n}", "status": "completed", "started_at": iso(t),
+                 "steps": [{"name": "Burn", "number": 2, "status": "completed", "conclusion": "success", "started_at": iso(t), "completed_at": iso(t + 2)},
+                           {"name": "Fetch", "number": 3, "status": "completed", "conclusion": "success", "started_at": iso(t + 2), "completed_at": iso(t + 3)}]}
+                for n, t in started.items()]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"total_count": len(jobs), "jobs": jobs}).encode())
+
+    def log_message(self, *a):
+        pass
+
+
+api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+threading.Thread(target=api.serve_forever, daemon=True).start()
+
+# A process called Runner.Worker, whose children are steps.
+shutil.copy("/bin/bash", f"{tmp}/Runner.Worker")
+log = open(f"{tmp}/log", "w+")
+agent = subprocess.Popen([AGENT, "daemon", "-out", out, "-api", f"http://127.0.0.1:{api.server_port}"], stderr=log)
+while "waiting" not in open(f"{tmp}/log").read():
+    if agent.poll() is not None:
+        sys.exit("daemon failed: " + open(f"{tmp}/log").read())
+    time.sleep(0.05)
+
+
+def run(n, attempt="1"):
+    env = {**os.environ, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_SERVER_URL": "https://github.com",
+           "GITHUB_WORKFLOW": "CI", "GITHUB_REF_NAME": "main", "RUNNER_NAME": f"runner-{n}", "TOKEN": SECRET}
+    started[n] = time.time()
+    return subprocess.Popen([f"{tmp}/Runner.Worker", "-c", f"""
+        GITHUB_ACTION=__run {HERE}/burn.sh job{n} 2
+        GITHUB_ACTION=__run_2 bash -c "curl -sfo /dev/null -H 'X: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={n}000000'; true"
+        true"""], env=env)
+
+
+unrelated = subprocess.Popen([f"{HERE}/burn.sh", "unrelated", "3"])
+workers = [run(1), run(2)]
+for w in workers + [unrelated]:
+    w.wait()
+deadline = time.time() + 15
+while time.time() < deadline and not all(os.path.exists(f"{out}/{i}/report.json") for i in (101, 102)):
+    time.sleep(0.1)
+agent.send_signal(signal.SIGTERM)
+check("daemon exits cleanly", agent.wait(10) == 0)
+print(open(f"{tmp}/log").read())
+check("one report per job", sorted(os.listdir(out)) == ["101", "102"], os.listdir(out))
+for n in (1, 2):
+    raw = open(f"{out}/{100 + n}/report.json").read()
+    r = json.loads(raw)
+    rec = r["recording"]
+    labels = {p["label"] for p in rec["procs"]}
+    check(f"job {n}: name and steps from the API", (r["job_name"], [s["name"] for s in r["steps"]]) == (f"job {n}", ["Burn", "Fetch"]), [s["name"] for s in r["steps"]])
+    check(f"job {n}: run details", r["run"]["url"] == "https://github.com/o/r/actions/runs/7/attempts/1", r["run"]["url"])
+    check(f"job {n}: only its own processes", f"burn-job{n}" in labels and f"burn-job{3 - n}" not in labels and "burn-unrelated" not in labels, labels)
+    burn, fetch = r["steps"]
+    check(f"job {n}: CPU time", 0.9 < burn["avg_cores"] < 1.1, burn["avg_cores"])
+    rx = fetch["stat"]["rx"]
+    check(f"job {n}: download", n * 1e6 <= rx <= n * 1e6 * 1.03 + 20000, rx)
+    check(f"job {n}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw)
+subprocess.run(["rm", "-rf", tmp])
+sys.exit(f"{len(failed)} failed" if failed else 0)

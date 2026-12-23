@@ -15,6 +15,7 @@ struct signal_struct { atomic_t live; } CORE;
 struct mm_struct { unsigned long arg_start, arg_end; } CORE;
 struct task_struct {
 	int pid, tgid;
+	char comm[16];
 	unsigned int flags;
 	int exit_code;
 	unsigned in_iowait : 1;
