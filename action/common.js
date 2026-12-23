@@ -19,3 +19,16 @@ export async function guard(fn) {
 	}
 	process.exit(0);
 }
+
+/**
+ * Whether the API's steps include the one that started at `since` (ms). While the API is behind,
+ * its running step is an earlier one. It truncates times to seconds.
+ */
+export function upToDate(steps, since) {
+	const current = steps.findLastIndex((s) => s.status === 'in_progress');
+	return (
+		current > 0 &&
+		Date.parse(steps[current].started_at) >= Math.floor(since / 1000) * 1000 &&
+		steps.slice(0, current).every((s) => s.status === 'completed')
+	);
+}

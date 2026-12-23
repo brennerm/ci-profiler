@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test action/",
     "build": "esbuild action/main.js action/post.js --bundle --platform=node --target=node24 --format=cjs --outdir=dist --legal-comments=linked && echo '{\"type\":\"commonjs\"}' > dist/package.json"
   },
   "dependencies": {
