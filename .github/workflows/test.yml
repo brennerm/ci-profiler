@@ -32,6 +32,8 @@ jobs:
         run: sudo python3 test/daemon.py bin/agent-linux-amd64
       - if: ${{ !cancelled() }}
         run: sudo python3 test/containers.py bin/agent-linux-amd64
+      - if: ${{ !cancelled() }}
+        run: sudo python3 test/pulls.py bin/agent-linux-amd64
 
   overhead:
     needs: build

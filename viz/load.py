@@ -126,6 +126,20 @@ def load(path):
              {"process.pid": p["pid"], "process.exit_code": p["exit"], **usage(p["stat"]), **memory(p, "tree_mem_peak"), "oom_killed": p.get("oom_killed"), "hidden_short_children": hidden.get(i),
               "network.hosts": ", ".join(sorted(hosts[i])) if i in hosts else None}, error=p["exit"] != 0)
 
+    for n, p in enumerate(rec.get("pulls") or []):
+        if p["tag"] not in step_of_tag:
+            continue
+        step, label = step_of_tag[p["tag"]]
+        up = p["proc"]
+        while up >= 0 and not (shown(procs[up]) and procs[up]["tag"] == p["tag"]):
+            up = procs[up]["parent"]
+        span(label, f"pull {p['image']}", f"pull{n}", f"proc{up}" if up >= 0 else f"step{step}", p["start_ms"], p["end_ms"],
+             {"container.image.name": p["image"], "image.layers_downloaded": p["layers"], "image.layers_present": p["cached"], "image.layer_bytes": p["size"]}, error=p.get("failed", False))
+        if p.get("found_ms"):
+            got = max(p["found_ms"], p.get("downloaded_ms", 0))
+            for part, start, end in (("find layers", p["start_ms"], p["found_ms"]), ("download", p["found_ms"], got), ("unpack the rest", got, p["end_ms"])):
+                span(label, part, f"pull{n}/{part}", f"pull{n}", start, end, {})
+
     post(TEMPO, {"resourceSpans": [{"resource": {"attributes": attrs({"service.name": k, **context})},
                                    "scopeSpans": [{"scope": {"name": "ci-profiler"}, "spans": v}]} for k, v in services.items()]})
     # Constant series that link the job to its trace and time range.

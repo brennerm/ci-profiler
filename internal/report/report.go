@@ -186,7 +186,11 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 		if !ok {
 			o = owner{"(unattributed)", ""}
 		}
-		down[Download{Step: o.step, Command: o.cmd, Process: rec.Procs[c.Proc].Label, Host: c.Host}] += c.RX
+		process := rec.Procs[c.Proc].Label
+		if c.Via != "" {
+			process = c.Via
+		}
+		down[Download{Step: o.step, Command: o.cmd, Process: process, Host: c.Host}] += c.RX
 	}
 	for d, n := range down {
 		d.RX = n
@@ -346,6 +350,7 @@ func (r *Report) Markdown() string {
 			p("| %s | %s | `%s` | %s | %s |", size(float64(d.RX)), cell(d.Host), d.Process, cmd, cell(d.Step))
 		}
 	}
+	r.pulls(p)
 	r.timeline(p)
 
 	p("\n<details><summary>Data quality</summary>\n")
@@ -359,11 +364,17 @@ func (r *Report) Markdown() string {
 		for _, u := range r.Untagged[:min(6, len(r.Untagged))] {
 			l = append(l, fmt.Sprintf("`%s` %s", u.Label, dur(u.CPU)))
 		}
-		p("- Not matched, CPU time: %s. Docker's own services are here, such as for pulling and unpacking images.", strings.Join(l, ", "))
+		p("- Not matched, CPU time: %s. The CPU time for pulling and unpacking images is here, because Docker's own services do that.", strings.Join(l, ", "))
 	}
 	p("- The profiler used %s of CPU over %s.", dur(float64(rec.AgentCPU)/1e6), dur(rec.Duration))
 	if rec.SharedBuilds > 0 {
 		p("- **Not matched:** %d commands of image builds, because several steps or jobs were building at the same time.", rec.SharedBuilds)
+	}
+	if rec.SharedBytes > 0 {
+		p("- **Not matched:** %s that Docker downloaded, because it was working for several steps or jobs at the same time.", size(float64(rec.SharedBytes)))
+	}
+	for _, l := range r.excess() {
+		p("- **Uncertain:** %s", l)
 	}
 	if l := rec.Lost; l != (model.Lost{}) {
 		p("- **Incomplete:** lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
@@ -403,6 +414,80 @@ func (r *Report) memory(p func(string, ...any)) {
 		}
 		p("\n> [!CAUTION]\n> The kernel killed `%s` %s after %s, because memory ran out.", k.Label, where, dur(k.Time))
 	}
+}
+
+// pulls lists the images that steps waited for.
+func (r *Report) pulls(p func(string, ...any)) {
+	rec := r.Recording
+	if len(rec.Pulls) == 0 {
+		return
+	}
+	step := map[int]string{}
+	for _, s := range r.Steps {
+		for _, t := range s.Tags {
+			step[rec.Tags[t].ID] = s.Name
+		}
+	}
+	l := append([]model.Pull(nil), rec.Pulls...)
+	sort.SliceStable(l, func(i, j int) bool { return l[i].End-l[i].Start > l[j].End-l[j].Start })
+	p("\n### Image pulls\n")
+	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size |\n|---|---|--:|--:|--:|--:|---|--:|")
+	for _, x := range l[:min(15, len(l))] {
+		find, down, unpack, bytes := dur(x.End-x.Start), "–", "–", "–"
+		if x.Found > 0 {
+			got := x.Downloaded
+			if got < x.Found {
+				got = x.Found // everything arrived before Docker reported it
+			}
+			find, down, unpack = dur(x.Found-x.Start), dur(got-x.Found), dur(x.End-got)
+		}
+		if x.Size > 0 {
+			bytes = size(float64(x.Size))
+			if x.Sized < x.Layers {
+				bytes = "≥ " + bytes
+			}
+		}
+		layers := fmt.Sprintf("%d", x.Layers)
+		if x.Cached > 0 {
+			layers += fmt.Sprintf(", %d already there", x.Cached)
+		}
+		switch {
+		case x.Failed:
+			layers = "failed"
+		case x.UpToDate || x.Layers == 0 && x.End > x.Start:
+			layers = "all already there"
+		case x.Partial:
+			layers = "at least " + layers
+		}
+		p("| %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes)
+	}
+}
+
+// excess compares what Docker received for a command with the sizes of the
+// layers it reported. Much more means that somebody else's request, which
+// can't be seen, was counted too.
+func (r *Report) excess() (res []string) {
+	rec := r.Recording
+	sizes, skip := map[int]uint64{}, map[int]bool{}
+	for _, x := range rec.Pulls {
+		sizes[x.Proc] += x.Size
+		if x.Sized < x.Layers || x.Failed || x.Partial || x.Proc < 0 || strings.Contains(rec.Procs[x.Proc].Label, "compose") { // Compose also builds
+			skip[x.Proc] = true
+		}
+	}
+	got := map[int]uint64{}
+	for _, c := range rec.Conns {
+		if c.Via == "dockerd" {
+			got[c.Proc] += c.RX
+		}
+	}
+	for i, n := range sizes {
+		if !skip[i] && float64(got[i]) > 1.1*float64(n)+2e6 {
+			res = append(res, fmt.Sprintf("Docker downloaded %s during `%s`, but its layers have only %s.", size(float64(got[i])), rec.Procs[i].Label, size(float64(n))))
+		}
+	}
+	sort.Strings(res)
+	return res
 }
 
 func (r *Report) timeline(p func(string, ...any)) {

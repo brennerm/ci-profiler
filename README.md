@@ -33,6 +33,8 @@ During a parallel compile on a 16-core machine, the agent used about 2% of one c
 
 Work in containers counts for the step that started them: `docker run`, `docker exec`, Compose, Docker actions and the `RUN` lines of image builds. The profiler follows the IDs that Docker hands out, and leaves out what it can't match with certainty.
 
+Image pulls by a Docker service on the same machine are listed with the step that waited for them: how long it took to find, download and unpack the layers, how many were already there, and how much was downloaded. Base images of builds only count as downloads.
+
 ## Self-hosted runners
 
 On your own Linux machines, the agent can run as a service next to the runner. It notices every job by itself, so **workflows don't change**, and it also sees the steps before and after yours, such as checkout.
@@ -60,7 +62,9 @@ Don't attach a self-hosted runner to a public repository permanently: pull reque
 
 - Linux VMs only (x86-64 and ARM64): GitHub-hosted `ubuntu-*`, but not `ubuntu-slim`, and not jobs with `container:`.
 - Nothing before the profiler's own step is recorded.
-- Docker's own work, such as pulling and unpacking images, shows as "not matched".
+- The CPU and disk use of Docker's own services, such as for unpacking images, shows as "not matched".
+- What Docker downloads is left out while it pulls or builds for several steps or jobs at once. The report says how much that was.
+- If something outside the job pulls images through Docker's TCP port or a tool the profiler can't see, its bytes may count for a step that pulls at the same moment. The report warns if a pull's bytes don't fit the size of its layers.
 - Commands of image builds are left out if several steps or jobs build with the same builder at the same time, because nobody can tell them apart from outside. The report says so.
 - Images built with `DOCKER_BUILDKIT=0`, and containers started through a Docker API over TCP, aren't matched.
 - Memory per step is what its processes hold themselves, without files. Pages that forked processes share count more than once. If the whole VM runs out of memory and dies, there is no report.
@@ -76,6 +80,7 @@ The agent runs as root, because loading eBPF requires it. Artifacts of public re
 - **Commands:** a known tool with its subcommand (`npm ci`), or the program's name, plus the script's file name for interpreters (`node install.js`).
 - **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps.
 - **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit.
+- **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
 Nothing is sent anywhere except to the job's own summary and artifact.

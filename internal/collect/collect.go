@@ -45,6 +45,7 @@ const (
 	evExit
 	evDNS
 	evOOM
+	evPull
 )
 
 type tagState struct {
@@ -60,7 +61,9 @@ type job struct {
 	t0      uint64  // CLOCK_MONOTONIC at the start
 	base    bpfStat // tag 0 at the start
 	lost0   model.Lost
-	shared0 uint64
+	shared0 [2]uint64
+	pulls   []*pull
+	open    map[uint64]*pull    // by socket
 	disks   map[string]diskStat // at the last sample
 	cpu0    uint64              // the agent's own CPU time at the start
 	procs   []model.Proc
@@ -166,7 +169,7 @@ func newRecorder(slice time.Duration) *recorder {
 }
 
 func (r *recorder) newJob(worker uint32, t0 uint64) *job {
-	j := &job{worker: worker, t0: t0, disks: diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}}
+	j := &job{worker: worker, t0: t0, disks: diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}, open: map[uint64]*pull{}}
 	started := time.Now().Add(-time.Duration(mono() - t0)).UTC()
 	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(r.slice.Milliseconds())}
 	var u unix.Utsname
@@ -174,7 +177,8 @@ func (r *recorder) newJob(worker uint32, t0 uint64) *job {
 		j.rec.Kernel = unix.ByteSliceToString(u.Release[:])
 	}
 	_ = r.objs.Tags.Lookup(uint32(0), &j.base)
-	_ = r.objs.SharedBuilds.Get(&j.shared0)
+	_ = r.objs.SharedBuilds.Get(&j.shared0[0])
+	_ = r.objs.SharedBytes.Get(&j.shared0[1])
 	return j
 }
 
@@ -415,6 +419,14 @@ func (r *recorder) handle(b []byte) {
 		}
 		for _, j := range r.jobs {
 			j.oomKill(e.Pid, e.H.Ts)
+		}
+	case evPull:
+		var e bpfEvPull
+		if !decode(b, &e) {
+			return
+		}
+		if j := r.jobOf(e.H.Tag); j != nil {
+			j.pull(&e)
 		}
 	case evDNS:
 		var e bpfEvDns
@@ -774,6 +786,11 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 	var used []bpfCkey
 	for it := r.objs.Conns.Iterate(); it.Next(&ck, &c); {
 		i, known := j.byKey[ck.P]
+		if ck.P.Tgid == 0 && ck.Via != 0 { // for several commands of one step
+			if t := j.tag(ck.P.Pad); t != nil {
+				i, known = t.Root, true
+			}
+		}
 		if !known {
 			if rec.Daemon {
 				continue // another job's
@@ -783,12 +800,20 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 		used = append(used, ck)
 		rec.Conns = append(rec.Conns, model.Conn{
 			Proc: i, Host: r.host(ck.Addr, c.First), Port: int(ck.Port),
-			RX: c.Rx, TX: c.Tx, First: j.ms(c.First), Last: j.ms(c.Last),
+			RX: c.Rx, TX: c.Tx, First: j.ms(c.First), Last: j.ms(c.Last), Via: [...]string{"", "dockerd", "buildkitd"}[min(ck.Via, 2)],
 		})
 	}
 	rec.Procs = j.procs
 	_ = r.objs.SharedBuilds.Get(&rec.SharedBuilds)
-	rec.SharedBuilds -= j.shared0
+	rec.SharedBuilds -= j.shared0[0]
+	_ = r.objs.SharedBytes.Get(&rec.SharedBytes)
+	rec.SharedBytes -= j.shared0[1]
+	for _, p := range j.pulls {
+		if p.End == 0 {
+			p.End = rec.Duration
+		}
+		rec.Pulls = append(rec.Pulls, p.Pull)
+	}
 	now := r.lost()
 	rec.Lost = model.Lost{Events: now.Events - j.lost0.Events, Procs: now.Procs - j.lost0.Procs, Conns: now.Conns - j.lost0.Conns, Tags: now.Tags - j.lost0.Tags}
 	rec.AgentCPU = sub(ownCPU(), j.cpu0)
