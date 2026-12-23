@@ -378,8 +378,12 @@ func (r *recorder) handle(b []byte) {
 			}
 		}
 		p := &j.procs[i]
+		label, tool := detect.Command(cstr(e.File[:]), splitArgs(e.Args[:], e.ArgsLen))
+		// "cargo run" turns into the program it built. It's still that command.
+		if tool || !p.Tool || !p.Exec {
+			p.Label, p.Tool = label, tool
+		}
 		p.Exec = true
-		p.Label, p.Tool = detect.Command(cstr(e.File[:]), splitArgs(e.Args[:], e.ArgsLen))
 	case evExit:
 		var e bpfEvExit
 		if !decode(b, &e) {
