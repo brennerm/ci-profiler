@@ -1,0 +1,25 @@
+# Runs in pods of ARC (Actions Runner Controller), next to the profiler's DaemonSet.
+# Nothing here mentions the profiler. Only pushes to this branch start it.
+name: ARC
+on: { push: { branches: [arc-test] } }
+permissions: { contents: read }
+jobs:
+  build:
+    strategy: { fail-fast: false, matrix: { variant: [a, b, c] } }
+    runs-on: ci-profiler-arc
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm ci
+      - name: Burn
+        run: test/burn.sh ${{ matrix.variant }} 3
+      - uses: ./test/composite
+      - uses: ./test/js-action
+      - name: Memory
+        run: head -c 200M /dev/zero | tail | wc -c
+      - name: Disk
+        run: dd if=/dev/zero of="$RUNNER_TEMP/w" bs=1M count=100 status=none
+      - name: Download
+        run: curl -sfo /dev/null "https://speed.cloudflare.com/__down?bytes=10000000"
