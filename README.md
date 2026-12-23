@@ -4,7 +4,31 @@ A GitHub Action that shows which commands use the time, CPU, memory, disk and ne
 
 **Status: proof of concept.** There is no release yet.
 
-## Usage
+## Deployment
+
+The same agent can be deployed in three ways:
+
+| | Runs on | Records | Workflow changes | Report goes to |
+|---|---|---|---|---|
+| [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary and artifact |
+| [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine | none | `/var/lib/ci-profiler` on the machine |
+| [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | `/var/lib/ci-profiler` on the node |
+
+All of them need root (a privileged container on Kubernetes), because the agent loads eBPF programs into the kernel.
+
+## GitHub Action
+
+```mermaid
+flowchart LR
+    subgraph vm["GitHub-hosted VM"]
+        main["Profiler step"] -->|"starts with sudo"| agent["Agent"]
+        steps["Your steps"] -.->|"eBPF events"| agent
+        agent -->|"recording"| post["Profiler's post step"]
+    end
+    api["GitHub API"] -->|"step names"| post
+    post --> summary["Job summary"]
+    post --> artifact["Artifact ci-profile-JOB_ID"]
+```
 
 Add it as the first step of a job:
 
@@ -17,6 +41,8 @@ steps:
   - uses: actions/checkout@v7
   - run: npm ci
 ```
+
+Until there is a release, the action has no agent to download. Build one with `make build` and pass its path as `agent-path`.
 
 The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline. The full data is in the `ci-profile-<job id>` artifact. If the profiler fails, it prints a warning and your job carries on.
 
@@ -39,7 +65,19 @@ Image pulls by a Docker service on the same machine are listed with the step tha
 
 On your own Linux machines, the agent can run as a service next to the runner. It notices every job by itself, so **workflows don't change**, and it also sees the steps before and after yours, such as checkout.
 
-Copy the agent to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Each job then gets a directory in `/var/lib/ci-profiler` with `report.json` and `summary.md`. Old reports are not deleted.
+```mermaid
+flowchart LR
+    subgraph machine["Your machine"]
+        r1["Runner 1"] --> j1["Job"]
+        r2["Runner 2"] --> j2["Job"]
+        j1 -.->|"eBPF events"| agent["Agent<br/>(systemd service)"]
+        j2 -.->|"eBPF events"| agent
+        agent -->|"one directory per job"| out[("/var/lib/ci-profiler")]
+    end
+    api["GitHub API"] -->|"step names"| agent
+```
+
+Copy the agent (`make build` puts it in `bin/`) to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Each job then gets a directory in `/var/lib/ci-profiler` with `report.json` and `summary.md`. Old reports are not deleted.
 
 - For another sampling interval, add `-interval 20ms` to `ExecStart` in the service.
 - Several runners on one machine are kept apart.
@@ -57,6 +95,60 @@ make vm-remove REPO=you/repo  # takes the runner off GitHub and deletes the VM
 ```
 
 Don't attach a self-hosted runner to a public repository permanently: pull requests can run code on it.
+
+## Kubernetes
+
+For runners in pods, such as those of Actions Runner Controller (ARC) in its default mode, a DaemonSet runs one agent per node. It works like the service above: it recognises jobs by their processes, without asking Kubernetes, so neither workflows nor runner pods change.
+
+```mermaid
+flowchart LR
+    subgraph node["Each Linux node"]
+        p1["Runner pod 1"] -.->|"eBPF events"| agent["Agent pod<br/>(privileged, hostPID)"]
+        p2["Runner pod 2"] -.->|"eBPF events"| agent
+        agent -->|"one directory per job"| out[("/var/lib/ci-profiler<br/>(hostPath)")]
+    end
+    secret["Secret ci-profiler<br/>(optional token)"] --> agent
+    api["GitHub API"] -->|"step names"| agent
+```
+
+There is no published image yet:
+
+1. Run `make agent-image`, which builds `ci-profiler:dev` for your machine's architecture, and push it to a registry your nodes can reach.
+2. Set that image in [`kubernetes/ci-profiler.yaml`](kubernetes/ci-profiler.yaml).
+3. Deploy it:
+
+```sh
+kubectl apply -f kubernetes/ci-profiler.yaml
+# Only for private repositories: a token that may read Actions.
+kubectl -n ci-profiler create secret generic ci-profiler --from-literal=token="$(cat path/to/token)"
+kubectl -n ci-profiler rollout restart ds/ci-profiler   # reads the new token
+```
+
+- The manifest creates the namespace `ci-profiler`, which allows privileged pods, and tolerates all taints. Add a `nodeSelector` to run it on runner nodes only.
+- Reports stay on the node that ran the job, and old ones are not deleted.
+- Nodes must be real or virtual machines. In kind, or k3s in a container, the agent can't look up the process IDs that eBPF reports.
+- Tested with ARC 0.15.1 in its default mode. Its `dind` mode is untested.
+- Jobs that run while the agent starts or is updated are lost, also on new nodes.
+- What a job fetches from a service in the cluster counts as a download, under the service's name.
+- Steps that ARC runs in separate pods (`containerMode: kubernetes`) aren't recorded, because they don't descend from the runner.
+
+To try it on k3s in a throwaway VM, which needs Docker and `/dev/kvm`:
+
+```sh
+make k3s         # boots the VM, installs k3s and deploys the agent
+make k3s-test    # the same, then profiles two test jobs in pods
+kubernetes/ssh.sh sudo k3s kubectl get pods -A
+make k3s-remove  # deletes the VM
+```
+
+To test with real jobs, install ARC in that VM. The cluster then holds the token of your `gh` command, so remove ARC when you are done:
+
+```sh
+kubernetes/arc.sh you/repo   # runners for "runs-on: ci-profiler-arc"
+# For the workflow on this repository's arc-test branch, once it has run:
+python3 test/arc.py you/repo RUN_ID kubernetes/ssh.sh sudo k3s kubectl
+kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the token
+```
 
 ## Limits
 

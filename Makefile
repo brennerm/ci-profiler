@@ -7,7 +7,7 @@ CLIENT := -v /var/run/docker.sock:/var/run/docker.sock -v $(shell command -v doc
 # Real eBPF: root, and the host's processes and cgroups.
 ROOT := $(DOCKER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(CLIENT) $(IMAGE) sh -ec
 
-.PHONY: image generate check build action test overhead viz viz-load viz-stop vm vm-runner vm-watch vm-remove
+.PHONY: image generate check build action test overhead viz viz-load viz-stop vm vm-runner vm-watch vm-remove agent-image k3s k3s-test k3s-remove
 image:
 	mkdir -p $(CACHE)
 	docker build -t $(IMAGE) -f Dockerfile.dev .
@@ -52,3 +52,17 @@ vm-remove:
 	docker rm -f ci-profiler-vm
 	docker network rm ci-profiler-vm
 	docker run --rm -v $(CURDIR)/$(VM)/.state:/s ci-profiler-vm sh -c 'rm -f /s/disk.qcow2 /s/seed.img /s/console.log /s/known_hosts'
+
+# The agent as a DaemonSet, on k3s in a VM of its own.
+K3S := v1.36.1+k3s1
+agent-image: build
+	docker build -q -t ci-profiler:dev -f kubernetes/Dockerfile bin
+k3s: agent-image
+	VM_NAME=ci-profiler-k3s VM_PORT=2223 KUBE_PORT=6443 MEMORY=4G $(VM)/create.sh $(IMG_URL) $(IMG)
+	kubernetes/k3s.sh $(K3S)
+k3s-test: k3s
+	python3 test/kubernetes.py kubernetes/ssh.sh sudo k3s kubectl
+k3s-remove:
+	docker rm -f ci-profiler-k3s
+	docker network rm ci-profiler-k3s
+	docker run --rm -v $(CURDIR)/$(VM)/.state:/s ci-profiler-vm rm -rf /s/ci-profiler-k3s
