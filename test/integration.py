@@ -11,6 +11,7 @@ SIZE = 50_000_000
 tmp = tempfile.mkdtemp(dir=os.environ.get("TEST_DIR"))
 out, ready = f"{tmp}/recording.json", f"{tmp}/ready"
 failed = []
+sys.stdout.reconfigure(line_buffering=True)
 
 
 def check(name, ok, detail=""):
@@ -22,8 +23,16 @@ def check(name, ok, detail=""):
 def step(key, script):
     env = {**os.environ, "GITHUB_ACTION": key, "MY_TOKEN": SECRET}
     start = time.time()
-    subprocess.run(["bash", "-e", "-c", script], env=env, cwd=tmp, check=True, stdout=subprocess.DEVNULL)
-    return time.time() - start
+    p = subprocess.Popen(["bash", "-e", "-c", script], env=env, cwd=tmp, stdout=subprocess.DEVNULL)
+    try:
+        code = p.wait(90)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["ps", "-eo", "pid,ppid,stat,wchan:30,etimes,time,comm", "--forest"])
+        agent.kill()
+        sys.exit(f"step {key} is stuck")
+    if code:
+        sys.exit(f"step {key} failed: {code}")
+    print(f"step {key}: {time.time() - start:.1f}s")
 
 
 subprocess.run(["dd", "if=/dev/urandom", f"of={tmp}/big", "bs=1M", "count=600", "status=none"], check=True)
@@ -33,12 +42,18 @@ json.dump({"name": "dep", "version": "1.0.0", "scripts": {"postinstall": "node i
 open(f"{tmp}/app/dep/install.js", "w").write(
     "fetch('https://speed.cloudflare.com/__down?bytes=20000000').then(r=>r.arrayBuffer()).then(b=>console.log(b.byteLength))")
 json.dump({"name": "app", "version": "1.0.0", "dependencies": {"dep": "file:./dep", "typescript": "5.9.3"}}, open(f"{tmp}/app/package.json", "w"))
-subprocess.run(["npm", "install", "--package-lock-only", "--install-links", "--silent"], cwd=f"{tmp}/app", check=True)
+subprocess.run(["npm", "install", "--package-lock-only", "--install-links", "--silent"], cwd=f"{tmp}/app", check=True, timeout=120)
+print("setup done")
 
+start = time.time()
 agent = subprocess.Popen([AGENT, "record", "-out", out, "-ready", ready, "-worker-pid", str(os.getpid())])
 while not os.path.exists(ready):
     if agent.poll() is not None:
         sys.exit("agent failed to start")
+    if time.time() - start > 30:
+        agent.send_signal(signal.SIGQUIT)  # prints the goroutines
+        agent.wait(5)
+        sys.exit("agent is stuck while starting")
     time.sleep(0.05)
 
 step("cpu", "timeout 3 sh -c 'while :; do :; done' || true")
