@@ -13,6 +13,13 @@ import (
 	"github.com/cilium/ebpf"
 )
 
+type bpfBuild struct {
+	_      structs.HostLayout
+	O      bpfOwner
+	Server uint32
+	Pad    uint32
+}
+
 type bpfCkey struct {
 	_    structs.HostLayout
 	P    bpfPkey
@@ -34,6 +41,11 @@ type bpfCpuCur struct {
 	Ts  uint64
 	Tag uint32
 	Pid uint32
+}
+
+type bpfDockerId struct {
+	_   structs.HostLayout
+	Hex [64]int8
 }
 
 type bpfEvDns struct {
@@ -59,8 +71,11 @@ type bpfEvExec struct {
 		Ts   uint64
 		P    bpfPkey
 	}
+	Client   bpfPkey
 	ArgsLen  uint32
-	IsWorker uint32
+	IsWorker uint8
+	Left     uint8
+	Pad      uint16
 	File     [128]int8
 	Args     [512]int8
 }
@@ -113,6 +128,13 @@ type bpfMem struct {
 	Pages uint64
 }
 
+type bpfOwner struct {
+	_      structs.HostLayout
+	Tag    uint32
+	Pad    uint32
+	Client bpfPkey
+}
+
 type bpfPkey struct {
 	_     structs.HostLayout
 	Start uint64
@@ -148,36 +170,43 @@ type bpfTinfo struct {
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	bpfMapConns      = "conns"
-	bpfMapCpus       = "cpus"
-	bpfMapEvents     = "events"
-	bpfMapProcs      = "procs"
-	bpfMapTags       = "tags"
-	bpfMapTasks      = "tasks"
-	bpfMapWorkers    = "workers"
-	bpfProgOnExec    = "on_exec"
-	bpfProgOnExit    = "on_exit"
-	bpfProgOnExitMem = "on_exit_mem"
-	bpfProgOnFork    = "on_fork"
-	bpfProgOnIngress = "on_ingress"
-	bpfProgOnMem     = "on_mem"
-	bpfProgOnOom     = "on_oom"
-	bpfProgOnSwitch  = "on_switch"
-	bpfProgOnTcpRecv = "on_tcp_recv"
-	bpfProgOnTcpSend = "on_tcp_send"
-	bpfProgOnWakeup  = "on_wakeup"
-	bpfVarU1         = "_u1"
-	bpfVarU2         = "_u2"
-	bpfVarU3         = "_u3"
-	bpfVarU4         = "_u4"
-	bpfVarU5         = "_u5"
-	bpfVarU6         = "_u6"
-	bpfVarDaemonMode = "daemon_mode"
-	bpfVarLostConns  = "lost_conns"
-	bpfVarLostEvents = "lost_events"
-	bpfVarLostProcs  = "lost_procs"
-	bpfVarLostTags   = "lost_tags"
-	bpfVarNextTag    = "next_tag"
+	bpfMapBuilds       = "builds"
+	bpfMapConns        = "conns"
+	bpfMapCpus         = "cpus"
+	bpfMapEvents       = "events"
+	bpfMapIds          = "ids"
+	bpfMapPosts        = "posts"
+	bpfMapProcs        = "procs"
+	bpfMapScratch      = "scratch"
+	bpfMapTags         = "tags"
+	bpfMapTasks        = "tasks"
+	bpfMapWorkers      = "workers"
+	bpfProgOnExec      = "on_exec"
+	bpfProgOnExit      = "on_exit"
+	bpfProgOnExitMem   = "on_exit_mem"
+	bpfProgOnFork      = "on_fork"
+	bpfProgOnIngress   = "on_ingress"
+	bpfProgOnMem       = "on_mem"
+	bpfProgOnOom       = "on_oom"
+	bpfProgOnSwitch    = "on_switch"
+	bpfProgOnTcpRecv   = "on_tcp_recv"
+	bpfProgOnTcpSend   = "on_tcp_send"
+	bpfProgOnUnixClose = "on_unix_close"
+	bpfProgOnUnixSend  = "on_unix_send"
+	bpfProgOnWakeup    = "on_wakeup"
+	bpfVarU1           = "_u1"
+	bpfVarU2           = "_u2"
+	bpfVarU3           = "_u3"
+	bpfVarU4           = "_u4"
+	bpfVarU5           = "_u5"
+	bpfVarU6           = "_u6"
+	bpfVarDaemonMode   = "daemon_mode"
+	bpfVarLostConns    = "lost_conns"
+	bpfVarLostEvents   = "lost_events"
+	bpfVarLostProcs    = "lost_procs"
+	bpfVarLostTags     = "lost_tags"
+	bpfVarNextTag      = "next_tag"
+	bpfVarSharedBuilds = "shared_builds"
 )
 
 // loadBpf returns the embedded CollectionSpec for bpf.
@@ -222,27 +251,33 @@ type bpfSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type bpfProgramSpecs struct {
-	OnExec    *ebpf.ProgramSpec `ebpf:"on_exec"`
-	OnExit    *ebpf.ProgramSpec `ebpf:"on_exit"`
-	OnExitMem *ebpf.ProgramSpec `ebpf:"on_exit_mem"`
-	OnFork    *ebpf.ProgramSpec `ebpf:"on_fork"`
-	OnIngress *ebpf.ProgramSpec `ebpf:"on_ingress"`
-	OnMem     *ebpf.ProgramSpec `ebpf:"on_mem"`
-	OnOom     *ebpf.ProgramSpec `ebpf:"on_oom"`
-	OnSwitch  *ebpf.ProgramSpec `ebpf:"on_switch"`
-	OnTcpRecv *ebpf.ProgramSpec `ebpf:"on_tcp_recv"`
-	OnTcpSend *ebpf.ProgramSpec `ebpf:"on_tcp_send"`
-	OnWakeup  *ebpf.ProgramSpec `ebpf:"on_wakeup"`
+	OnExec      *ebpf.ProgramSpec `ebpf:"on_exec"`
+	OnExit      *ebpf.ProgramSpec `ebpf:"on_exit"`
+	OnExitMem   *ebpf.ProgramSpec `ebpf:"on_exit_mem"`
+	OnFork      *ebpf.ProgramSpec `ebpf:"on_fork"`
+	OnIngress   *ebpf.ProgramSpec `ebpf:"on_ingress"`
+	OnMem       *ebpf.ProgramSpec `ebpf:"on_mem"`
+	OnOom       *ebpf.ProgramSpec `ebpf:"on_oom"`
+	OnSwitch    *ebpf.ProgramSpec `ebpf:"on_switch"`
+	OnTcpRecv   *ebpf.ProgramSpec `ebpf:"on_tcp_recv"`
+	OnTcpSend   *ebpf.ProgramSpec `ebpf:"on_tcp_send"`
+	OnUnixClose *ebpf.ProgramSpec `ebpf:"on_unix_close"`
+	OnUnixSend  *ebpf.ProgramSpec `ebpf:"on_unix_send"`
+	OnWakeup    *ebpf.ProgramSpec `ebpf:"on_wakeup"`
 }
 
 // bpfMapSpecs contains maps before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type bpfMapSpecs struct {
+	Builds  *ebpf.MapSpec `ebpf:"builds"`
 	Conns   *ebpf.MapSpec `ebpf:"conns"`
 	Cpus    *ebpf.MapSpec `ebpf:"cpus"`
 	Events  *ebpf.MapSpec `ebpf:"events"`
+	Ids     *ebpf.MapSpec `ebpf:"ids"`
+	Posts   *ebpf.MapSpec `ebpf:"posts"`
 	Procs   *ebpf.MapSpec `ebpf:"procs"`
+	Scratch *ebpf.MapSpec `ebpf:"scratch"`
 	Tags    *ebpf.MapSpec `ebpf:"tags"`
 	Tasks   *ebpf.MapSpec `ebpf:"tasks"`
 	Workers *ebpf.MapSpec `ebpf:"workers"`
@@ -252,18 +287,19 @@ type bpfMapSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type bpfVariableSpecs struct {
-	U1         *ebpf.VariableSpec `ebpf:"_u1"`
-	U2         *ebpf.VariableSpec `ebpf:"_u2"`
-	U3         *ebpf.VariableSpec `ebpf:"_u3"`
-	U4         *ebpf.VariableSpec `ebpf:"_u4"`
-	U5         *ebpf.VariableSpec `ebpf:"_u5"`
-	U6         *ebpf.VariableSpec `ebpf:"_u6"`
-	DaemonMode *ebpf.VariableSpec `ebpf:"daemon_mode"`
-	LostConns  *ebpf.VariableSpec `ebpf:"lost_conns"`
-	LostEvents *ebpf.VariableSpec `ebpf:"lost_events"`
-	LostProcs  *ebpf.VariableSpec `ebpf:"lost_procs"`
-	LostTags   *ebpf.VariableSpec `ebpf:"lost_tags"`
-	NextTag    *ebpf.VariableSpec `ebpf:"next_tag"`
+	U1           *ebpf.VariableSpec `ebpf:"_u1"`
+	U2           *ebpf.VariableSpec `ebpf:"_u2"`
+	U3           *ebpf.VariableSpec `ebpf:"_u3"`
+	U4           *ebpf.VariableSpec `ebpf:"_u4"`
+	U5           *ebpf.VariableSpec `ebpf:"_u5"`
+	U6           *ebpf.VariableSpec `ebpf:"_u6"`
+	DaemonMode   *ebpf.VariableSpec `ebpf:"daemon_mode"`
+	LostConns    *ebpf.VariableSpec `ebpf:"lost_conns"`
+	LostEvents   *ebpf.VariableSpec `ebpf:"lost_events"`
+	LostProcs    *ebpf.VariableSpec `ebpf:"lost_procs"`
+	LostTags     *ebpf.VariableSpec `ebpf:"lost_tags"`
+	NextTag      *ebpf.VariableSpec `ebpf:"next_tag"`
+	SharedBuilds *ebpf.VariableSpec `ebpf:"shared_builds"`
 }
 
 // bpfObjects contains all objects after they have been loaded into the kernel.
@@ -286,10 +322,14 @@ func (o *bpfObjects) Close() error {
 //
 // It can be passed to loadBpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type bpfMaps struct {
+	Builds  *ebpf.Map `ebpf:"builds"`
 	Conns   *ebpf.Map `ebpf:"conns"`
 	Cpus    *ebpf.Map `ebpf:"cpus"`
 	Events  *ebpf.Map `ebpf:"events"`
+	Ids     *ebpf.Map `ebpf:"ids"`
+	Posts   *ebpf.Map `ebpf:"posts"`
 	Procs   *ebpf.Map `ebpf:"procs"`
+	Scratch *ebpf.Map `ebpf:"scratch"`
 	Tags    *ebpf.Map `ebpf:"tags"`
 	Tasks   *ebpf.Map `ebpf:"tasks"`
 	Workers *ebpf.Map `ebpf:"workers"`
@@ -297,10 +337,14 @@ type bpfMaps struct {
 
 func (m *bpfMaps) Close() error {
 	return _BpfClose(
+		m.Builds,
 		m.Conns,
 		m.Cpus,
 		m.Events,
+		m.Ids,
+		m.Posts,
 		m.Procs,
+		m.Scratch,
 		m.Tags,
 		m.Tasks,
 		m.Workers,
@@ -311,35 +355,38 @@ func (m *bpfMaps) Close() error {
 //
 // It can be passed to loadBpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type bpfVariables struct {
-	U1         *ebpf.Variable `ebpf:"_u1"`
-	U2         *ebpf.Variable `ebpf:"_u2"`
-	U3         *ebpf.Variable `ebpf:"_u3"`
-	U4         *ebpf.Variable `ebpf:"_u4"`
-	U5         *ebpf.Variable `ebpf:"_u5"`
-	U6         *ebpf.Variable `ebpf:"_u6"`
-	DaemonMode *ebpf.Variable `ebpf:"daemon_mode"`
-	LostConns  *ebpf.Variable `ebpf:"lost_conns"`
-	LostEvents *ebpf.Variable `ebpf:"lost_events"`
-	LostProcs  *ebpf.Variable `ebpf:"lost_procs"`
-	LostTags   *ebpf.Variable `ebpf:"lost_tags"`
-	NextTag    *ebpf.Variable `ebpf:"next_tag"`
+	U1           *ebpf.Variable `ebpf:"_u1"`
+	U2           *ebpf.Variable `ebpf:"_u2"`
+	U3           *ebpf.Variable `ebpf:"_u3"`
+	U4           *ebpf.Variable `ebpf:"_u4"`
+	U5           *ebpf.Variable `ebpf:"_u5"`
+	U6           *ebpf.Variable `ebpf:"_u6"`
+	DaemonMode   *ebpf.Variable `ebpf:"daemon_mode"`
+	LostConns    *ebpf.Variable `ebpf:"lost_conns"`
+	LostEvents   *ebpf.Variable `ebpf:"lost_events"`
+	LostProcs    *ebpf.Variable `ebpf:"lost_procs"`
+	LostTags     *ebpf.Variable `ebpf:"lost_tags"`
+	NextTag      *ebpf.Variable `ebpf:"next_tag"`
+	SharedBuilds *ebpf.Variable `ebpf:"shared_builds"`
 }
 
 // bpfPrograms contains all programs after they have been loaded into the kernel.
 //
 // It can be passed to loadBpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type bpfPrograms struct {
-	OnExec    *ebpf.Program `ebpf:"on_exec"`
-	OnExit    *ebpf.Program `ebpf:"on_exit"`
-	OnExitMem *ebpf.Program `ebpf:"on_exit_mem"`
-	OnFork    *ebpf.Program `ebpf:"on_fork"`
-	OnIngress *ebpf.Program `ebpf:"on_ingress"`
-	OnMem     *ebpf.Program `ebpf:"on_mem"`
-	OnOom     *ebpf.Program `ebpf:"on_oom"`
-	OnSwitch  *ebpf.Program `ebpf:"on_switch"`
-	OnTcpRecv *ebpf.Program `ebpf:"on_tcp_recv"`
-	OnTcpSend *ebpf.Program `ebpf:"on_tcp_send"`
-	OnWakeup  *ebpf.Program `ebpf:"on_wakeup"`
+	OnExec      *ebpf.Program `ebpf:"on_exec"`
+	OnExit      *ebpf.Program `ebpf:"on_exit"`
+	OnExitMem   *ebpf.Program `ebpf:"on_exit_mem"`
+	OnFork      *ebpf.Program `ebpf:"on_fork"`
+	OnIngress   *ebpf.Program `ebpf:"on_ingress"`
+	OnMem       *ebpf.Program `ebpf:"on_mem"`
+	OnOom       *ebpf.Program `ebpf:"on_oom"`
+	OnSwitch    *ebpf.Program `ebpf:"on_switch"`
+	OnTcpRecv   *ebpf.Program `ebpf:"on_tcp_recv"`
+	OnTcpSend   *ebpf.Program `ebpf:"on_tcp_send"`
+	OnUnixClose *ebpf.Program `ebpf:"on_unix_close"`
+	OnUnixSend  *ebpf.Program `ebpf:"on_unix_send"`
+	OnWakeup    *ebpf.Program `ebpf:"on_wakeup"`
 }
 
 func (p *bpfPrograms) Close() error {
@@ -354,6 +401,8 @@ func (p *bpfPrograms) Close() error {
 		p.OnSwitch,
 		p.OnTcpRecv,
 		p.OnTcpSend,
+		p.OnUnixClose,
+		p.OnUnixSend,
 		p.OnWakeup,
 	)
 }

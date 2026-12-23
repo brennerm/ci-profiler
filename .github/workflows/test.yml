@@ -30,6 +30,8 @@ jobs:
       - run: sudo env "PATH=$PATH" python3 test/integration.py bin/agent-linux-amd64
       - if: ${{ !cancelled() }}
         run: sudo python3 test/daemon.py bin/agent-linux-amd64
+      - if: ${{ !cancelled() }}
+        run: sudo python3 test/containers.py bin/agent-linux-amd64
 
   overhead:
     needs: build
@@ -74,9 +76,19 @@ jobs:
         run: python3 -c 'import time; b = b"x" * (300 << 20); time.sleep(1)'
       - name: Disk
         run: dd if=/dev/zero of="$RUNNER_TEMP/w" bs=1M count=100 status=none
+      - name: Container
+        run: |
+          docker run --rm alpine sh -c 'wget -qO /dev/null "https://speed.cloudflare.com/__down?bytes=20000000"; head -c 500000000 /dev/zero | md5sum'
+      - name: Start a container
+        run: docker run -d --name later alpine sleep 60
+      - name: Exec
+        run: docker exec later sh -c 'head -c 500000000 /dev/zero | sha1sum'
+      - uses: docker/setup-buildx-action@v4
+      - name: Buildx
+        run: printf 'FROM alpine\nRUN head -c 500000000 /dev/zero | sha256sum\n' | docker buildx build --no-cache --progress plain -
       - name: Docker build
         run: |
-          printf 'FROM alpine\nRUN i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done\n' | docker build --no-cache -q -
+          printf 'FROM alpine\nRUN i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done\n' | docker buildx build --builder default --no-cache -q -
 
   verify:
     needs: profile
