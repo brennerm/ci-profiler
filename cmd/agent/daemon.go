@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,14 +29,15 @@ func daemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	out := fs.String("out", "/var/lib/ci-profiler", "directory for the reports, one directory per job")
 	api := fs.String("api", "https://api.github.com", "GitHub API to read step names from")
-	tokenFile := fs.String("token-file", "", "file with a token that may read Actions (needed for private repositories)")
+	tokenFile := fs.String("token-file", "", "file with a token that may read Actions, needed for private repositories (default: $GITHUB_TOKEN)")
+	ready := fs.String("ready", "", "file that gets this process's PID once it can see jobs")
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
 	_ = fs.Parse(args)
 	if err := collect.CheckInterval(*interval); err != nil {
 		return err
 	}
 
-	client := &github.Client{API: *api}
+	client := &github.Client{API: *api, Token: strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))}
 	if *tokenFile != "" {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil {
@@ -52,7 +54,10 @@ func daemon(args []string) error {
 	var wg sync.WaitGroup
 	err := collect.Daemon(ctx, *interval, func() error {
 		log.Println("waiting for jobs")
-		return nil
+		if *ready == "" {
+			return nil
+		}
+		return writeFile(*ready, []byte(strconv.Itoa(os.Getpid())))
 	}, func(rec *model.Recording) {
 		wg.Go(func() {
 			dir, err := save(ctx, client, *out, rec)

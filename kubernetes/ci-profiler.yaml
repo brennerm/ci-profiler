@@ -1,0 +1,47 @@
+# One agent per node. It records the jobs of all runner pods there, and writes
+# the reports to the node's /var/lib/ci-profiler.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ci-profiler
+  labels: { pod-security.kubernetes.io/enforce: privileged }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: ci-profiler, namespace: ci-profiler }
+spec:
+  selector: { matchLabels: { app: ci-profiler } }
+  template:
+    metadata: { labels: { app: ci-profiler } }
+    spec:
+      # eBPF reports the node's process IDs, so the agent has to see the same ones.
+      hostPID: true
+      # Jobs are recognised by their processes, without asking Kubernetes.
+      automountServiceAccountToken: false
+      # Runners often have nodes of their own, with taints.
+      tolerations: [{ operator: Exists }]
+      nodeSelector: { kubernetes.io/os: linux }
+      containers:
+        - name: agent
+          image: ci-profiler:dev
+          imagePullPolicy: IfNotPresent
+          args: [daemon, -out, /var/lib/ci-profiler, -ready, /run/ci-profiler.ready]
+          env:
+            # Only for private repositories: a token that may read Actions.
+            - name: GITHUB_TOKEN
+              valueFrom: { secretKeyRef: { name: ci-profiler, key: token, optional: true } }
+          # Loading eBPF, and reading other containers' processes.
+          securityContext: { privileged: true }
+          readinessProbe:
+            exec: { command: [test, -f, /run/ci-profiler.ready] }
+            periodSeconds: 2
+          resources: { requests: { cpu: 50m, memory: 64Mi } }
+          volumeMounts:
+            - { name: reports, mountPath: /var/lib/ci-profiler }
+            # All of the node's cgroups, to see every pod's DNS answers.
+            - { name: cgroup, mountPath: /sys/fs/cgroup, readOnly: true }
+      volumes:
+        - name: reports
+          hostPath: { path: /var/lib/ci-profiler, type: DirectoryOrCreate }
+        - name: cgroup
+          hostPath: { path: /sys/fs/cgroup }
