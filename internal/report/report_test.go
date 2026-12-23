@@ -58,3 +58,22 @@ func TestBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestRunFromEnv(t *testing.T) {
+	env := map[string]string{
+		"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r", "GITHUB_WORKFLOW": "Test", "GITHUB_RUN_ID": "7",
+		"GITHUB_RUN_ATTEMPT": "2", "GITHUB_REF_NAME": "12/merge", "GITHUB_HEAD_REF": "feature",
+	}
+	get := func(k string) string { return env[k] }
+	if r := RunFromEnv(get); r.Branch != "feature" || r.URL != "https://github.com/o/r/actions/runs/7/attempts/2" {
+		t.Errorf("pull request: %+v", r)
+	}
+	env["GITHUB_HEAD_REF"], env["GITHUB_REF_NAME"] = "", "main"
+	if r := RunFromEnv(get); r.Branch != "main" {
+		t.Errorf("push: %+v", r)
+	}
+	env["GITHUB_RUN_ID"] = ""
+	if r := RunFromEnv(get); r != nil {
+		t.Errorf("outside a workflow: %+v", r)
+	}
+}

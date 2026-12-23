@@ -33,10 +33,24 @@ The job summary then shows time per step, the longest commands, downloads by com
 The agent runs as root, because loading eBPF requires it. Artifacts of public repositories are public, so the report leaves out raw arguments and environment variables:
 
 - **Commands:** a known tool with its subcommand (`npm ci`), or the program's name, plus the script's file name for interpreters (`node install.js`).
-- **Environment:** only `GITHUB_ACTION`, to match processes to steps.
+- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps.
+- **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
 Nothing is sent anywhere except to the job's own summary and artifact.
+
+## Viewing profiles in Grafana
+
+This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded. Each job becomes a trace of its steps and processes, with graphs of CPU, downloads and waiting.
+
+```sh
+make viz
+gh run download <run id> -p 'ci-profile-*' -D reports
+make viz-load REPORTS=reports   # prints a link per job
+make viz-stop                   # keeps the data
+```
+
+Everything listens on localhost only. To open Grafana to your local network, without a login, put `GRAFANA_BIND=0.0.0.0` in `viz/.env` and run `make viz` again. Reports must be less than 30 days old, and processes shorter than 5 ms are left out of the traces.
 
 ## Development
 

@@ -35,6 +35,9 @@ for r in reports:
     rx = dl[0]["stat"]["rx"] if dl else 0
     check("downloaded bytes within 3%", SIZE <= rx <= SIZE * 1.03, f"{100 * (rx / SIZE - 1):+.2f}%")
     check("host name", any(d["host"] == "speed.cloudflare.com" for d in r["downloads"]), [d["host"] for d in r["downloads"]][:5])
+    run, env = r.get("run") or {}, os.environ
+    check("run details", all(run.get(k) == env.get(v) for k, v in {
+        "repository": "GITHUB_REPOSITORY", "id": "GITHUB_RUN_ID", "attempt": "GITHUB_RUN_ATTEMPT", "workflow": "GITHUB_WORKFLOW", "commit": "GITHUB_SHA"}.items()), run)
     check("nothing lost", not any(rec["lost"].values()), rec["lost"])
     check("no secret", "hunter2" not in json.dumps(r))
     print("  steps:", [(s["name"], s["key"], s["match"], round((s["end_ms"] - s["start_ms"]) / 1000, 1)) for s in r["steps"]])

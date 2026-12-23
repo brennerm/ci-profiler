@@ -53,7 +53,36 @@ type Usage struct {
 	RX    uint64  `json:"rx"`
 }
 
+// Run says which workflow run the job belongs to. All jobs of a run share it.
+type Run struct {
+	Repository string `json:"repository"`
+	Workflow   string `json:"workflow"`
+	ID         string `json:"id"`
+	Attempt    string `json:"attempt"`
+	Event      string `json:"event"`
+	Branch     string `json:"branch"`
+	Commit     string `json:"commit"`
+	URL        string `json:"url"`
+}
+
+// RunFromEnv reads the variables that GitHub sets for every step.
+func RunFromEnv(env func(string) string) *Run {
+	r := &Run{
+		Repository: env("GITHUB_REPOSITORY"), Workflow: env("GITHUB_WORKFLOW"), ID: env("GITHUB_RUN_ID"), Attempt: env("GITHUB_RUN_ATTEMPT"),
+		Event: env("GITHUB_EVENT_NAME"), Branch: env("GITHUB_HEAD_REF"), Commit: env("GITHUB_SHA"),
+	}
+	if r.ID == "" {
+		return nil // not in a workflow
+	}
+	if r.Branch == "" { // only pull requests have a head ref
+		r.Branch = env("GITHUB_REF_NAME")
+	}
+	r.URL = fmt.Sprintf("%s/%s/actions/runs/%s/attempts/%s", env("GITHUB_SERVER_URL"), r.Repository, r.ID, r.Attempt)
+	return r
+}
+
 type Report struct {
+	Run        *Run             `json:"run,omitempty"`
 	JobID      string           `json:"job_id"`
 	JobName    string           `json:"job_name"`
 	Attributed float64          `json:"attributed_cpu_share"`
@@ -117,6 +146,9 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 				if sl[3] > 0 {
 					st.NetActive += ms
 				}
+			}
+			if left > 0 { // trailing samples without any activity are left out
+				st.Time.Idle += left
 			}
 		}
 		if w := st.End - st.Start; w > 0 {
