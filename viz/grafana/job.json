@@ -216,6 +216,15 @@
               {
                 "id": "displayName",
                 "value": "Workflow"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open this workflow",
+                    "url": "/d/ci-workflow?var-project=${__data.fields.repository}&var-workflow=${__data.fields.workflow}"
+                  }
+                ]
               }
             ]
           },
@@ -856,6 +865,12 @@
       "type": "link",
       "title": "Overview",
       "url": "/d/ci-overview",
+      "icon": "dashboard"
+    },
+    {
+      "type": "link",
+      "title": "Single workflows",
+      "url": "/d/ci-workflow",
       "icon": "dashboard"
     }
   ]

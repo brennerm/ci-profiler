@@ -177,6 +177,18 @@ def load(path):
                 total("ci_step_disk_written_bytes", s["stat"]["disk_written"], step=name)
             for k, v in s["time"].items():
                 total("ci_step_time_seconds", v / 1000, step=name, activity=k.removesuffix("_ms"))
+    # The same per job of a run, to list runs and compare the jobs in one.
+    per_job = {}
+    if not local:
+        labels = attrs({**{k: run.get(v, "") for k, v in RUN_LABELS.items()}, "run": f"{run['id']}/{run['attempt']}", "job_id": job_id, "job_name": job_name,
+                        "from_ms": str(first), "to_ms": str(last)})
+        for name, value in {"start_seconds": started, "end_seconds": started + rec["duration_ms"] / 1000,
+                            "cpu_seconds": sum(s["stat"]["cpu_ns"] for s in rep["steps"]) / 1e9, "received_bytes": sum(s["stat"]["rx"] for s in rep["steps"]),
+                            **({"peak_memory_bytes": machine["peak"]} if machine else {})}.items():
+            per_job["ci_run_job_" + name] = [{"timeUnixNano": ns(rec["duration_ms"]), "asDouble": value, "attributes": labels}]
+        # And per step, to compare a run with earlier ones.
+        for total_name, name in (("ci_step_duration_seconds", "ci_run_step_duration_seconds"), ("ci_step_received_bytes", "ci_run_step_received_bytes")):
+            per_job[name] = [{**p, "attributes": p["attributes"] + attrs({"run": f"{run['id']}/{run['attempt']}"})} for p in totals[total_name]]
     used = [{"timeUnixNano": ns(ms), "asDouble": b, "attributes": attrs({"job_id": job_id})} for ms, b in machine.get("samples", [])]
     disks = {"ci_machine_disk_read_bytes_per_second": [], "ci_machine_disk_write_bytes_per_second": []}
     for ms, *amounts in (disk.get("samples") or []):
@@ -190,7 +202,7 @@ def load(path):
             *([metric("ci_step_memory_bytes", points["memory"]), metric("ci_machine_memory_bytes", used)] if machine else []),
             *([metric("ci_step_disk_read_bytes_per_second", points["disk_read"]), metric("ci_step_disk_write_bytes_per_second", points["disk_written"]),
                *(metric(k, v) for k, v in disks.items() if v)] if disk else []),
-            *(metric(k, v) for k, v in totals.items() if v)]}]}]})
+            *(metric(k, v) for k, v in {**totals, **per_job}.items() if v)]}]}]})
     q = urllib.parse.urlencode({"var-job": job_id, "from": first, "to": last})
     print(f"{job_name}: {sum(map(len, services.values()))} spans, {sum(map(len, points.values()))} samples\n  {GRAFANA}/d/ci-job?{q}")
 

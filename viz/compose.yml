@@ -39,5 +39,6 @@ services:
       - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/all.yml:ro
       - ./grafana/job.json:/dashboards/job.json:ro
       - ./grafana/overview.json:/dashboards/overview.json:ro
+      - ./grafana/workflow.json:/dashboards/workflow.json:ro
     ports: ['${GRAFANA_BIND:-127.0.0.1}:3000:3000']
 volumes: { prometheus: {}, tempo: {}, grafana: {} }

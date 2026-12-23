@@ -1,0 +1,1397 @@
+{
+  "uid": "ci-workflow",
+  "title": "GitHub Actions: single workflow",
+  "tags": [
+    "ci-profiler"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "graphTooltip": 0,
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Overview",
+      "url": "/d/ci-overview",
+      "icon": "dashboard"
+    },
+    {
+      "type": "link",
+      "title": "Single jobs",
+      "url": "/d/ci-job",
+      "icon": "dashboard"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "project",
+        "label": "Project",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(group by (repository) (last_over_time(ci_run_job_start_seconds{platform=\"github\"}[$__range])))",
+          "refId": "project"
+        },
+        "regex": "/[{,]repository=\"([^\"]+)\"/",
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "workflow",
+        "label": "Workflow",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(group by (workflow) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\"}[$__range])))",
+          "refId": "workflow"
+        },
+        "regex": "/[{,]workflow=\"([^\"]+)\"/",
+        "refresh": 2,
+        "sort": 1
+      },
+      {
+        "name": "run",
+        "label": "Run",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(group by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])))",
+          "refId": "run"
+        },
+        "regex": "/[{,]run=\"([^\"]+)\"/",
+        "refresh": 2,
+        "sort": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Duration of each run",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "min by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) * 1000",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_end_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) - min by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "description": "From the start of the first profiled job to the end of the last. Jobs without the profiler aren't included.",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "Value #A",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "run_id": true,
+              "run_attempt": true,
+              "run_url": true,
+              "branch": true
+            },
+            "indexByName": {},
+            "renameByName": {
+              "Value #A": "Started",
+              "Value #B": "Duration"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Started"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "always",
+            "pointSize": 7,
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show this run's jobs",
+                    "url": "/d/ci-workflow?${__url_time_range}&${project:queryparam}&${workflow:queryparam}&var-run=${__data.fields.run:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Duration of each job",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{job_name}}",
+          "expr": "avg by (job_name) (avg_over_time(ci_job_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__interval]))"
+        }
+      ],
+      "description": "One point per run, or the average if several fall into the same interval.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "always",
+            "pointSize": 7,
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Runs: click one to show its jobs below",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "min by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) * 1000",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_end_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) - min by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_cpu_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_received_bytes{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (run, run_id, run_attempt, run_url, branch) (last_over_time(ci_run_job_peak_memory_bytes{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "description": "Peak memory is that of the machine whose memory was used most, including containers.",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "Value #A": 0,
+              "run": 1,
+              "run_id": 2,
+              "run_attempt": 3,
+              "branch": 4,
+              "Value #C": 5,
+              "Value #B": 6,
+              "Value #D": 7,
+              "Value #E": 8,
+              "Value #F": 9,
+              "run_url": 10
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Started"
+              },
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD HH:mm:ss"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Run"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show this run's jobs",
+                    "url": "/d/ci-workflow?${__url_time_range}&${project:queryparam}&${workflow:queryparam}&var-run=${__data.fields.run:percentencode}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open run on GitHub",
+                    "url": "${__data.fields.run_url}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run_attempt"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Attempt"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "branch"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Branch"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Jobs"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Duration"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "CPU time"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Downloaded"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #F"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Peak memory"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "run_url"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Started",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "barchart",
+      "title": "When the jobs of run $run ran",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])) - scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_end_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]) - last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "description": "Seconds since the first profiled job started. Waiting for a runner and dependencies between jobs aren't recorded.",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job_name": 0,
+              "Value #A": 1,
+              "Value #B": 2
+            },
+            "renameByName": {
+              "Value #A": "Started after",
+              "Value #B": "Duration"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Started after"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "min": 0,
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 80
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Started after"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "transparent"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open this job",
+                    "url": "/d/ci-job?var-project=${project:percentencode}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "job_name",
+        "stacking": "normal",
+        "showValue": "never",
+        "barWidth": 0.7,
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Jobs of run $run: click one to open it",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])) - scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_end_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])) - scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_end_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]) - last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_cpu_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_received_bytes{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, job_id, from_ms, to_ms) (last_over_time(ci_run_job_peak_memory_bytes{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job_name": 0,
+              "Value #A": 1,
+              "Value #G": 2,
+              "Value #B": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #F": 6,
+              "job_id": 7,
+              "from_ms": 8,
+              "to_ms": 9
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "job_name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Job"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open this job",
+                    "url": "/d/ci-job?var-project=${project:percentencode}&var-job=${__data.fields.job_id}&from=${__data.fields.from_ms}&to=${__data.fields.to_ms}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Started after"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #G"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Finished after"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Duration"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "CPU time"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Downloaded"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #F"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Peak memory"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "job_id|from_ms|to_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Finished after",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "title": "Steps of run $run compared with earlier runs",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 14
+      },
+      "description": "Usual is the median of the earlier runs in the selected time range. With only a few of them, small changes mean little. Steps without earlier runs have no comparison.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, step) (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "quantile by (job_name, step) (0.5, (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]) and on (run) (min by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) < scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))))))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, step) (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])) - quantile by (job_name, step) (0.5, (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]) and on (run) (min by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) < scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))))))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(max by (job_name, step) (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])) - quantile by (job_name, step) (0.5, (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]) and on (run) (min by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) < scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))))))) / (quantile by (job_name, step) (0.5, (last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]) and on (run) (min by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) < scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range])))))) > 0)",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job_name, step) (last_over_time(ci_run_step_received_bytes{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "quantile by (job_name, step) (0.5, (last_over_time(ci_run_step_received_bytes{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]) and on (run) (min by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) < scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))))))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (job_name, step) ((last_over_time(ci_run_step_duration_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range]) and on (run) (min by (run) (last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\"}[$__range])) < scalar(min(last_over_time(ci_run_job_start_seconds{platform=\"github\",repository=\"$project\",workflow=\"$workflow\",run=\"$run\"}[$__range]))))))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job_name": 0,
+              "step": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7,
+              "Value #G": 8
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "job_name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Job"
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "step"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Step"
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "This run"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Usual"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Change"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": -1
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Change %"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Downloaded"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #F"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Usually"
+              },
+              {
+                "id": "unit",
+                "value": "decbytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #G"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Earlier runs"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Change",
+            "desc": true
+          }
+        ]
+      }
+    }
+  ]
+}
