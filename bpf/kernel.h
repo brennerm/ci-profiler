@@ -19,6 +19,9 @@ struct mm_struct {
 	unsigned long hiwater_rss;
 	struct percpu_counter rss_stat[NR_MM_COUNTERS]; /* another type before Linux 6.2 */
 } CORE;
+struct ns_common { unsigned int inum; } CORE;
+struct mnt_namespace { struct ns_common ns; } CORE;
+struct nsproxy { struct mnt_namespace *mnt_ns; } CORE;
 struct task_io_accounting { __u64 read_bytes, write_bytes; } CORE;
 struct task_struct {
 	int pid, tgid;
@@ -32,6 +35,7 @@ struct task_struct {
 	struct signal_struct *signal;
 	struct mm_struct *mm;
 	struct task_io_accounting ioac;
+	struct nsproxy *nsproxy;
 } CORE;
 struct linux_binprm { const char *filename; } CORE;
 
@@ -42,8 +46,18 @@ struct sock_common {
 	unsigned short skc_family;
 	struct in6_addr skc_v6_daddr;
 } CORE;
-struct sock { struct sock_common __sk_common; } CORE;
-struct msghdr;
+struct rtnl_link_ops { const char *kind; } CORE;
+struct net_device { const struct rtnl_link_ops *rtnl_link_ops; } CORE;
+struct dst_entry { struct net_device *dev; } CORE;
+struct rtable { struct dst_entry dst; __u8 rt_uses_gateway; } CORE;
+struct sock { struct sock_common __sk_common; struct dst_entry *sk_dst_cache; } CORE;
+struct unix_sock { struct sock sk; struct sock *peer; } CORE;
+struct socket { struct sock *sk; } CORE;
+
+enum iter_type { ITER_UBUF, ITER_IOVEC };
+struct iovec { void *iov_base; } CORE;
+struct iov_iter { __u8 iter_type; const struct iovec *__iov; void *ubuf; } CORE;
+struct msghdr { struct iov_iter msg_iter; } CORE;
 
 struct seq_file;
 struct bpf_iter_meta { struct seq_file *seq; } CORE;

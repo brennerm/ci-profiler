@@ -350,7 +350,7 @@ func (r *Report) Markdown() string {
 
 	p("\n<details><summary>Data quality</summary>\n")
 	if rec.Daemon {
-		p("- Meanwhile, everything else on the machine used %s of CPU. That includes Docker containers and the runner itself.", dur(float64(rec.Untagged.CPU)/1e6))
+		p("- Meanwhile, everything else on the machine used %s of CPU. That includes Docker's services and the runner itself.", dur(float64(rec.Untagged.CPU)/1e6))
 	} else {
 		p("- %.1f%% of the job's CPU time was matched to a step's processes.", 100*r.Attributed)
 	}
@@ -359,9 +359,12 @@ func (r *Report) Markdown() string {
 		for _, u := range r.Untagged[:min(6, len(r.Untagged))] {
 			l = append(l, fmt.Sprintf("`%s` %s", u.Label, dur(u.CPU)))
 		}
-		p("- Not matched, CPU time: %s. Containers and image builds are here, because the Docker daemon starts them.", strings.Join(l, ", "))
+		p("- Not matched, CPU time: %s. Docker's own services are here, such as for pulling and unpacking images.", strings.Join(l, ", "))
 	}
 	p("- The profiler used %s of CPU over %s.", dur(float64(rec.AgentCPU)/1e6), dur(rec.Duration))
+	if rec.SharedBuilds > 0 {
+		p("- **Not matched:** %d commands of image builds, because several steps or jobs were building at the same time.", rec.SharedBuilds)
+	}
 	if l := rec.Lost; l != (model.Lost{}) {
 		p("- **Incomplete:** lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
 	}

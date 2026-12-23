@@ -29,6 +29,10 @@ Values are sampled every 100 ms. Totals don't depend on that, but for finer grap
 
 During a parallel compile on a 16-core machine, the agent used about 2% of one core at 100 ms and 11% at 10 ms. Longer intervals than 100 ms saved little. `test/overhead.py` compares them on your machine.
 
+### Containers
+
+Work in containers counts for the step that started them: `docker run`, `docker exec`, Compose, Docker actions and the `RUN` lines of image builds. The profiler follows the IDs that Docker hands out, and leaves out what it can't match with certainty.
+
 ## Self-hosted runners
 
 On your own Linux machines, the agent can run as a service next to the runner. It notices every job by itself, so **workflows don't change**, and it also sees the steps before and after yours, such as checkout.
@@ -38,7 +42,7 @@ Copy the agent to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profi
 - For another sampling interval, add `-interval 20ms` to `ExecStart` in the service.
 - Several runners on one machine are kept apart.
 - Step names come from GitHub's API. Private repositories need `-token-file` with a token that may read Actions.
-- Jobs that already ran when the agent started are skipped. Work inside Docker containers isn't matched to a job.
+- Jobs that already ran when the agent started are skipped.
 - Nothing appears on GitHub itself, because the agent is not part of the workflow.
 
 `selfhosted/vm` has a throwaway VM with a runner for testing. Jobs in it reach the internet, but not your machine or local network. It needs Docker and `/dev/kvm`:
@@ -56,7 +60,9 @@ Don't attach a self-hosted runner to a public repository permanently: pull reque
 
 - Linux VMs only (x86-64 and ARM64): GitHub-hosted `ubuntu-*`, but not `ubuntu-slim`, and not jobs with `container:`.
 - Nothing before the profiler's own step is recorded.
-- Docker containers and image builds are started by the Docker daemon, so they show as "not matched" instead of under their step.
+- Docker's own work, such as pulling and unpacking images, shows as "not matched".
+- Commands of image builds are left out if several steps or jobs build with the same builder at the same time, because nobody can tell them apart from outside. The report says so.
+- Images built with `DOCKER_BUILDKIT=0`, and containers started through a Docker API over TCP, aren't matched.
 - Memory per step is what its processes hold themselves, without files. Pages that forked processes share count more than once. If the whole VM runs out of memory and dies, there is no report.
 - Memory per step and command needs Linux 6.2 or newer. On older kernels, only the machine's memory is shown.
 - Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.

@@ -2,8 +2,10 @@ IMAGE := ci-profiler-dev
 CACHE := $(HOME)/.cache/ci-profiler
 DOCKER := docker run --rm -v $(CURDIR):/src -v $(CACHE):/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e npm_config_cache=/cache/npm
 RUN := $(DOCKER) -u $(shell id -u):$(shell id -g) -e HOME=/tmp $(IMAGE) sh -ec
+# Docker's client, for tests that start containers.
+CLIENT := -v /var/run/docker.sock:/var/run/docker.sock -v $(shell command -v docker):/usr/bin/docker:ro -v /usr/libexec/docker:/usr/libexec/docker:ro
 # Real eBPF: root, and the host's processes and cgroups.
-ROOT := $(DOCKER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(IMAGE) sh -ec
+ROOT := $(DOCKER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(CLIENT) $(IMAGE) sh -ec
 
 .PHONY: image generate check build action test overhead viz viz-load viz-stop vm vm-runner vm-watch vm-remove
 image:
@@ -20,6 +22,7 @@ action:
 test: check build
 	$(ROOT) 'python3 test/integration.py bin/agent-linux-amd64'
 	$(ROOT) 'python3 test/daemon.py bin/agent-linux-amd64'
+	$(ROOT) 'python3 test/containers.py bin/agent-linux-amd64'
 overhead: build
 	$(ROOT) 'python3 test/overhead.py bin/agent-linux-amd64'
 

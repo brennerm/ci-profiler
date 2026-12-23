@@ -38,7 +38,7 @@ struct tinfo { __u64 ts; __u32 tag; __u32 state; __u64 disk_read, disk_written; 
 enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
-struct ev_exec { struct ev_hdr h; __u32 args_len; __u32 is_worker; char file[FILE_LEN]; char args[ARGS_LEN]; };
+struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u16 pad; char file[FILE_LEN]; char args[ARGS_LEN]; };
 struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
@@ -66,6 +66,22 @@ struct { __uint(type, BPF_MAP_TYPE_TASK_STORAGE); __uint(map_flags, BPF_F_NO_PRE
 
 __u32 next_tag = 1;
 __u64 lost_events, lost_procs, lost_conns, lost_tags;
+__u64 shared_builds; /* build commands that could belong to several steps */
+
+/* Docker starts containers from its own service, so they don't descend from
+ * the step. These follow the IDs that Docker hands out instead. */
+#define ID_LEN 64
+struct owner { __u32 tag; __u32 pad; struct pkey client; };
+struct docker_id { char hex[ID_LEN]; };
+/* Which process sent the last POST on a Unix socket. */
+struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 4096); __type(key, __u64); __type(value, struct owner); } posts SEC(".maps");
+/* Who created a container, or a command in one with docker exec. */
+struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 16384); __type(key, struct docker_id); __type(value, struct owner); } ids SEC(".maps");
+/* Open connections of image builds, by socket or PID. server is 0 for Docker's
+ * own builder, or the mount namespace of a BuildKit container. */
+struct build { struct owner o; __u32 server; __u32 pad; };
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 1024); __type(key, __u64); __type(value, struct build); } builds SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, char[1024]); } scratch SEC(".maps");
 
 static __always_inline void add(__u64 *p, __u64 v) { __sync_fetch_and_add(p, v); }
 
@@ -81,13 +97,13 @@ static __always_inline struct stat *proc_stat(struct task_struct *t, __u32 tag)
 {
 	if (daemon_mode && !tag)
 		return 0;
-	/* The exit event has already reported and removed this process. */
-	if ((BPF_CORE_READ(t, flags) & PF_EXITING) && BPF_CORE_READ(t, signal, live.counter) == 0)
-		return 0;
 	struct pkey k = key_of(t);
 	struct stat *s = bpf_map_lookup_elem(&procs, &k);
 	if (s)
 		return s;
+	/* The exit event has already reported and removed this process. */
+	if ((BPF_CORE_READ(t, flags) & PF_EXITING) && BPF_CORE_READ(t, signal, live.counter) == 0)
+		return 0;
 	struct stat zero = {};
 	bpf_map_update_elem(&procs, &k, &zero, BPF_NOEXIST);
 	s = bpf_map_lookup_elem(&procs, &k);
@@ -206,12 +222,122 @@ int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 	return 0;
 }
 
+static __always_inline bool is_hex(const char *s)
+{
+	for (int i = 0; i < ID_LEN; i++)
+		if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+			return false;
+	return true;
+}
+
+#define COMM_IS(comm, name) (!__builtin_memcmp(comm, name, sizeof(name)))
+
+struct sole { __u32 server; int found; bool shared; struct owner o; };
+static long find_build(void *map, __u64 *key, struct build *b, struct sole *s)
+{
+	if (b->server != s->server)
+		return 0;
+	if (s->found && b->o.tag != s->o.tag)
+		s->shared = true;
+	s->o = b->o;
+	s->found = 1;
+	return 0;
+}
+
+static __always_inline __u32 mnt_ns(struct task_struct *t) { return BPF_CORE_READ(t, nsproxy, mnt_ns, ns.inum); }
+
+/* Finds the process that asked Docker for what p is about to start. */
+static __always_inline bool find_owner(struct task_struct *p, struct owner *o)
+{
+	/* runc ... --pid-file .../EXEC_ID.pid CONTAINER_ID. The first is only a
+	 * 64-digit ID for docker exec. */
+	struct { char exec[ID_LEN]; char pid[5]; char container[ID_LEN + 1]; } a;
+	unsigned long end = BPF_CORE_READ(p, mm, arg_end), start = BPF_CORE_READ(p, mm, arg_start);
+	if (end - start > sizeof(a) && !bpf_probe_read_user(&a, sizeof(a), (void *)(end - sizeof(a))) &&
+	    !a.container[ID_LEN] && is_hex(a.container)) {
+		struct docker_id id;
+		struct owner *found = 0;
+		if (!__builtin_memcmp(a.pid, ".pid", 5) && is_hex(a.exec)) {
+			__builtin_memcpy(id.hex, a.exec, ID_LEN);
+			found = bpf_map_lookup_elem(&ids, &id);
+		}
+		if (!found) {
+			__builtin_memcpy(id.hex, a.container, ID_LEN);
+			found = bpf_map_lookup_elem(&ids, &id);
+		}
+		if (found)
+			*o = *found;
+		return found;
+	}
+
+	/* A builder starting the command of a RUN line. It can only be for a
+	 * build that is connected now, so it is certain if they all are one step's. */
+	char parent[16], comm[16];
+	BPF_CORE_READ_STR_INTO(&parent, p, real_parent, group_leader, comm);
+	BPF_CORE_READ_STR_INTO(&comm, p, comm);
+	struct sole s = {};
+	if (COMM_IS(parent, "buildkitd") && COMM_IS(comm, "buildkit-runc"))
+		s.server = mnt_ns(p);
+	else if (!COMM_IS(parent, "dockerd") || !COMM_IS(comm, "runc"))
+		return false;
+	bpf_for_each_map_elem(&builds, find_build, &s, 0);
+	if (s.shared) {
+		add(&shared_builds, 1);
+		return false;
+	}
+	*o = s.o;
+	return s.o.tag;
+}
+
+/* Moves a process that has just started a program to another tag. */
+static __always_inline struct tinfo *set_tag(struct task_struct *p, struct tinfo *ti, __u32 tag)
+{
+	if (!ti) {
+		struct tinfo init = { .ts = bpf_ktime_get_ns(), .state = ST_RUNNING };
+		if (bpf_core_field_exists(p->ioac.read_bytes)) {
+			init.disk_read = BPF_CORE_READ(p, ioac.read_bytes);
+			init.disk_written = BPF_CORE_READ(p, ioac.write_bytes);
+		}
+		ti = bpf_task_storage_get(&tasks, p, &init, BPF_LOCAL_STORAGE_GET_F_CREATE);
+		if (!ti) {
+			add(&lost_procs, 1);
+			return 0;
+		}
+	}
+	ti->tag = tag;
+	__u32 cpu = bpf_get_smp_processor_id();
+	struct cpu_cur *c = bpf_map_lookup_elem(&cpus, &cpu);
+	if (c)
+		c->tag = tag;
+	if (tag)
+		proc_stat(p, tag);
+	return ti;
+}
+
 SEC("tp_btf/sched_process_exec")
 int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *bprm)
 {
 	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
 	__u32 tag = ti ? ti->tag : 0;
-	bool worker = false;
+	bool worker = false, left = false;
+	struct owner o = {};
+	if (!tag && find_owner(p, &o)) {
+		ti = set_tag(p, ti, o.tag);
+		tag = ti ? o.tag : 0;
+	}
+	char name[16];
+	BPF_CORE_READ_STR_INTO(&name, p, comm);
+	if (COMM_IS(name, "buildctl")) { /* how buildx reaches a BuildKit container */
+		__u64 key = p->tgid;
+		struct build b = { .o = { .tag = tag, .client = key_of(p) }, .server = mnt_ns(p) };
+		bpf_map_update_elem(&builds, &key, &b, BPF_ANY);
+	} else if (tag && COMM_IS(name, "buildkitd")) {
+		/* Like Docker's service, it works for whichever step builds, not
+		 * only for the one that started it. */
+		set_tag(p, ti, 0);
+		left = true;
+		o.tag = 0;
+	}
 	if (daemon_mode && !tag) {
 		/* A job can't pass for a worker, because its processes have a tag. */
 		static const char name[] = "Runner.Worker";
@@ -233,6 +359,11 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 	e->h.type = EV_EXEC;
 	e->h.tag = tag;
 	e->is_worker = worker;
+	e->left = left;
+	e->pad = 0;
+	__builtin_memset(&e->client, 0, sizeof(e->client));
+	if (o.tag)
+		e->client = o.client;
 	e->h.ts = bpf_ktime_get_ns();
 	e->h.p = key_of(p);
 	if (bpf_probe_read_kernel_str(e->file, sizeof(e->file), bprm->filename) < 0)
@@ -281,6 +412,8 @@ int BPF_PROG(on_exit, struct task_struct *p)
 		return 0;
 	struct pkey k = key_of(p);
 	__u32 tgid = k.tgid;
+	__u64 build = tgid;
+	bpf_map_delete_elem(&builds, &build);
 	bool worker = daemon_mode && !bpf_map_delete_elem(&workers, &tgid);
 	struct stat *s = bpf_map_lookup_elem(&procs, &k), copy = {};
 	if (s)
@@ -388,6 +521,93 @@ int on_oom(struct bpf_raw_tracepoint_args *ctx)
 	return 0;
 }
 
+/* Whether a connection stays on this machine's container networks: it leaves
+ * through a bridge, or from a container without passing a gateway. The
+ * machine's own address counts as remote. */
+static __always_inline bool to_container(struct sock *sk, bool v4)
+{
+	struct dst_entry *dst = BPF_CORE_READ(sk, sk_dst_cache);
+	if (!dst || !bpf_core_field_exists(dst->dev))
+		return false;
+	char kind[8] = {};
+	const char *name = BPF_CORE_READ(dst, dev, rtnl_link_ops, kind);
+	if (!name || bpf_probe_read_kernel_str(kind, sizeof(kind), name) < 0)
+		return false;
+	if (COMM_IS(kind, "bridge"))
+		return true;
+	return COMM_IS(kind, "veth") && v4 &&
+	       !BPF_CORE_READ((struct rtable *)dst, rt_uses_gateway);
+}
+
+/* Reads what a program is about to send, without knowing more than its start. */
+static __always_inline int sent_data(struct msghdr *msg, void *buf, __u32 len)
+{
+	struct iov_iter *it = &msg->msg_iter;
+	const void *from = 0;
+	__u8 type = BPF_CORE_READ(it, iter_type);
+	if (bpf_core_field_exists(it->ubuf) && type == bpf_core_enum_value(enum iter_type, ITER_UBUF))
+		from = BPF_CORE_READ(it, ubuf);
+	else if (bpf_core_field_exists(it->__iov) && type == bpf_core_enum_value(enum iter_type, ITER_IOVEC))
+		from = BPF_CORE_READ(it, __iov, iov_base);
+	return from ? bpf_probe_read_user(buf, len, from) : -1;
+}
+
+SEC("fentry/unix_stream_sendmsg")
+int BPF_PROG(on_unix_send, struct socket *sock, struct msghdr *msg, __u64 len)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+	char start[16];
+	if (len < 80 || sent_data(msg, start, sizeof(start)))
+		return 0;
+	struct sock *sk = sock->sk;
+	if (!__builtin_memcmp(start, "POST /", 6)) {
+		__u64 key = (__u64)sk;
+		struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
+		struct owner o = { .tag = ti ? ti->tag : 0, .client = key_of(t) };
+		bpf_map_update_elem(&posts, &key, &o, BPF_ANY);
+		if (!__builtin_memcmp(start, "POST /session ", 14)) { /* open for as long as the build runs */
+			struct build b = { .o = o };
+			bpf_map_update_elem(&builds, &key, &b, BPF_ANY);
+		}
+		return 0;
+	}
+	/* Docker's answer to creating something: {"Id":"64 digits". */
+	if (__builtin_memcmp(start, "HTTP/1.1 201 ", 13))
+		return 0;
+	char comm[16];
+	BPF_CORE_READ_STR_INTO(&comm, t, group_leader, comm);
+	if (!COMM_IS(comm, "dockerd"))
+		return 0;
+	__u64 peer = (__u64)BPF_CORE_READ((struct unix_sock *)sk, peer);
+	struct owner *o = bpf_map_lookup_elem(&posts, &peer);
+	__u32 zero = 0;
+	char *buf = bpf_map_lookup_elem(&scratch, &zero);
+	if (!o || !o->tag || !buf)
+		return 0;
+	__u32 n = len < 1023 ? len : 1023;
+	if (sent_data(msg, buf, n & 1023))
+		return 0;
+	for (__u32 i = 13; i + 7 + ID_LEN <= n && i < 900; i++) {
+		if (buf[i] != '{' || __builtin_memcmp(buf + i, "{\"Id\":\"", 7))
+			continue;
+		struct docker_id id;
+		__builtin_memcpy(id.hex, buf + i + 7, ID_LEN);
+		if (is_hex(id.hex))
+			bpf_map_update_elem(&ids, &id, o, BPF_ANY);
+		break;
+	}
+	return 0;
+}
+
+SEC("fentry/unix_release_sock")
+int BPF_PROG(on_unix_close, struct sock *sk)
+{
+	__u64 key = (__u64)sk;
+	bpf_map_delete_elem(&builds, &key);
+	bpf_map_delete_elem(&posts, &key);
+	return 0;
+}
+
 static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
@@ -402,6 +622,8 @@ static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 	}
 	if (!k.addr[0] && !k.addr[1] && k.addr[2] == bpf_htonl(0xffff) && (bpf_ntohl(k.addr[3]) >> 24) == 127)
 		local = true;
+	if (!local)
+		local = to_container(sk, !k.addr[0] && !k.addr[1] && k.addr[2] == bpf_htonl(0xffff));
 	k.port = bpf_ntohs(sk->__sk_common.skc_dport);
 
 	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);

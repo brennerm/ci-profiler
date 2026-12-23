@@ -127,11 +127,13 @@ type Recording struct {
 	SliceMS   float64           `json:"slice_ms"`
 	AgentCPU  uint64            `json:"agent_cpu_ns"`
 	Untagged  Stat              `json:"untagged"`
-	Lost      Lost              `json:"lost"`
-	Memory    Memory            `json:"memory"`
-	Disk      Disk              `json:"disk"`
-	OOMKills  []OOMKill         `json:"oom_kills,omitempty"`
-	Tags      []Tag             `json:"tags"`
-	Procs     []Proc            `json:"procs"`
-	Conns     []Conn            `json:"conns"`
+	// Commands of image builds left out because steps built at the same time.
+	SharedBuilds uint64    `json:"shared_builds,omitempty"`
+	Lost         Lost      `json:"lost"`
+	Memory       Memory    `json:"memory"`
+	Disk         Disk      `json:"disk"`
+	OOMKills     []OOMKill `json:"oom_kills,omitempty"`
+	Tags         []Tag     `json:"tags"`
+	Procs        []Proc    `json:"procs"`
+	Conns        []Conn    `json:"conns"`
 }

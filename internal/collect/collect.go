@@ -55,17 +55,18 @@ type tagState struct {
 
 // job is what has been recorded for one worker.
 type job struct {
-	rec    model.Recording
-	worker uint32
-	t0     uint64  // CLOCK_MONOTONIC at the start
-	base   bpfStat // tag 0 at the start
-	lost0  model.Lost
-	disks  map[string]diskStat // at the last sample
-	cpu0   uint64              // the agent's own CPU time at the start
-	procs  []model.Proc
-	byKey  map[bpfPkey]int
-	byPID  map[uint32]int
-	tags   []*tagState
+	rec     model.Recording
+	worker  uint32
+	t0      uint64  // CLOCK_MONOTONIC at the start
+	base    bpfStat // tag 0 at the start
+	lost0   model.Lost
+	shared0 uint64
+	disks   map[string]diskStat // at the last sample
+	cpu0    uint64              // the agent's own CPU time at the start
+	procs   []model.Proc
+	byKey   map[bpfPkey]int
+	byPID   map[uint32]int
+	tags    []*tagState
 }
 
 // add stores what happened since the last sample as the tag's first n intervals.
@@ -173,6 +174,7 @@ func (r *recorder) newJob(worker uint32, t0 uint64) *job {
 		j.rec.Kernel = unix.ByteSliceToString(u.Release[:])
 	}
 	_ = r.objs.Tags.Lookup(uint32(0), &j.base)
+	_ = r.objs.SharedBuilds.Get(&j.shared0)
 	return j
 }
 
@@ -264,7 +266,8 @@ func (r *recorder) attach() error {
 		"sched_switch": r.objs.OnSwitch, "sched_wakeup": r.objs.OnWakeup,
 		"exec": r.objs.OnExec, "exit": r.objs.OnExit, "taskstats_exit": r.objs.OnExitMem,
 		"tcp_cleanup_rbuf": r.objs.OnTcpRecv, "tcp_sendmsg": r.objs.OnTcpSend,
-		"fork": r.objs.OnFork,
+		"fork":                r.objs.OnFork,
+		"unix_stream_sendmsg": r.objs.OnUnixSend, "unix_release_sock": r.objs.OnUnixClose,
 	} {
 		l, err := link.AttachTracing(link.TracingOptions{Program: p})
 		if err != nil {
@@ -350,6 +353,17 @@ func (r *recorder) handle(b []byte) {
 			return
 		}
 		i := j.proc(e.H.P, e.H.Tag, e.H.Ts, -1)
+		if e.Client.Tgid != 0 { // a container, so it has no parent in the step yet
+			j.procs[i].Tag = int(e.H.Tag)
+			if c, ok := j.byKey[e.Client]; ok && c < i {
+				j.procs[i].Parent = c
+			} else if t := j.tag(e.H.Tag); t != nil {
+				j.procs[i].Parent = t.Root
+			}
+		}
+		if e.Left != 0 {
+			j.procs[i].Tag, j.procs[i].Parent = 0, -1
+		}
 		if t := j.tag(e.H.Tag); t != nil && t.Root == i && !t.EnvOK {
 			var env map[string]string
 			env, t.EnvOK = githubEnv(int(e.H.P.Tgid))
@@ -773,6 +787,8 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 		})
 	}
 	rec.Procs = j.procs
+	_ = r.objs.SharedBuilds.Get(&rec.SharedBuilds)
+	rec.SharedBuilds -= j.shared0
 	now := r.lost()
 	rec.Lost = model.Lost{Events: now.Events - j.lost0.Events, Procs: now.Procs - j.lost0.Procs, Conns: now.Conns - j.lost0.Conns, Tags: now.Tags - j.lost0.Tags}
 	rec.AgentCPU = sub(ownCPU(), j.cpu0)
