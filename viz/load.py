@@ -131,7 +131,7 @@ def load(path):
     # Constant series that link the job to its trace and time range.
     first, last = int(started * 1000) - 1000, int(started * 1000 + rec["duration_ms"]) + 1000
     info = [{"timeUnixNano": ns(ms), "asDouble": 1, "attributes": attrs({"job_id": job_id, "job_name": job_name, "trace_id": trace,
-                                                                                "from_ms": str(first), "to_ms": str(last),
+                                                                                "from_ms": str(first), "to_ms": str(last), "slice_ms": str(int(rec["slice_ms"])),
                                                                                 **{k: run.get(v, "") for k, v in RUN_LABELS.items()}})}
             for ms in range(0, int(rec["duration_ms"]), 500)]
     # Totals per run, one sample each at the end of the job. Without a job ID, so that the

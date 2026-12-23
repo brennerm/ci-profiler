@@ -20,12 +20,22 @@ steps:
 
 The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline. The full data is in the `ci-profile-<job id>` artifact. If the profiler fails, it prints a warning and your job carries on.
 
+Values are sampled every 100 ms. Totals don't depend on that, but for finer graphs of short steps you can set `sample-interval` between `10ms` and `10s`:
+
+```yaml
+  - uses: brennerm/ci-profiler@main
+    with: { sample-interval: 20ms }
+```
+
+During a parallel compile on a 16-core machine, the agent used about 2% of one core at 100 ms and 11% at 10 ms. Longer intervals than 100 ms saved little. `test/overhead.py` compares them on your machine.
+
 ## Self-hosted runners
 
 On your own Linux machines, the agent can run as a service next to the runner. It notices every job by itself, so **workflows don't change**, and it also sees the steps before and after yours, such as checkout.
 
 Copy the agent to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Each job then gets a directory in `/var/lib/ci-profiler` with `report.json` and `summary.md`. Old reports are not deleted.
 
+- For another sampling interval, add `-interval 20ms` to `ExecStart` in the service.
 - Several runners on one machine are kept apart.
 - Step names come from GitHub's API. Private repositories need `-token-file` with a token that may read Actions.
 - Jobs that already ran when the agent started are skipped. Work inside Docker containers isn't matched to a job.
@@ -51,7 +61,7 @@ Don't attach a self-hosted runner to a public repository permanently: pull reque
 - Memory per step and command needs Linux 6.2 or newer. On older kernels, only the machine's memory is shown.
 - Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.
 - Downloads cover TCP only, not HTTP/3.
-- "Busy", "Network" and so on are estimates: each 100 ms of a step gets one label.
+- "Busy", "Network" and so on are estimates: each sample of a step gets one label.
 
 ## What it collects
 

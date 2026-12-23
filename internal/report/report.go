@@ -106,7 +106,7 @@ func (t *Time) label(s model.Slice, ms float64) {
 		t.CPU += ms
 	case io >= limit:
 		t.Disk += ms
-	case rx >= 32<<10:
+	case float64(rx) >= 32<<10*ms/100:
 		t.Net += ms
 	default:
 		t.Idle += ms
@@ -141,7 +141,7 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 			st.Mem = max(st.Mem, rec.Procs[t.Root].TreeMem)
 			for n, sl := range t.Slices {
 				at := int(t.Start/rec.SliceMS) + n
-				mem[at] += sl[4]
+				mem[at] += sl[model.SliceMem]
 				st.Mem = max(st.Mem, mem[at])
 			}
 			left := t.End - t.Start

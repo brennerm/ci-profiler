@@ -69,6 +69,8 @@ type Tag struct {
 // of memory in use at its end, then bytes read from and written to disk.
 type Slice [7]uint64
 
+const SliceMem = 4 // the only one that isn't an amount per interval
+
 // Memory is the whole machine's, including containers. Used is what programs
 // can't get: the total without what the kernel calls available.
 type Memory struct {

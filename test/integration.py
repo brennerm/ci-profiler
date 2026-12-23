@@ -3,7 +3,7 @@
 This process plays the runner's worker: each child it starts is a step.
 Needs root, the host's PID namespace and network access.
 """
-import json, os, signal, subprocess, sys, tempfile, time
+import http.server, json, os, signal, socket, subprocess, sys, tempfile, threading, time
 
 AGENT = os.path.abspath(sys.argv[1])
 SECRET = "hunter2-do-not-leak"
@@ -35,18 +35,40 @@ def step(key, script):
     print(f"step {key}: {time.time() - start:.1f}s")
 
 
+class Files(http.server.BaseHTTPRequestHandler):  # GET /N sends N bytes at about 50 MB/s
+    def do_GET(self):
+        n = int(self.path[1:])
+        self.send_response(200)
+        self.send_header("Content-Length", str(n))
+        self.end_headers()
+        while n > 0:
+            n -= self.wfile.write(bytes(min(n, 1 << 20)))
+            time.sleep(0.02)
+
+    def log_message(self, *a):
+        pass
+
+
+# On this machine's own address instead of localhost, so that it counts as a
+# download. Public servers refuse to send this much for every test.
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+    u.connect(("192.0.2.1", 9))  # sends nothing, only picks the address
+    IP = u.getsockname()[0]
+files = http.server.ThreadingHTTPServer((IP, 0), Files)
+threading.Thread(target=files.serve_forever, daemon=True).start()
+
 subprocess.run(["dd", "if=/dev/urandom", f"of={tmp}/big", "bs=1M", "count=600", "status=none"], check=True)
 os.sync()
 os.makedirs(f"{tmp}/app/dep")
 json.dump({"name": "dep", "version": "1.0.0", "scripts": {"postinstall": "node install.js"}}, open(f"{tmp}/app/dep/package.json", "w"))
 open(f"{tmp}/app/dep/install.js", "w").write(
-    "fetch('https://speed.cloudflare.com/__down?bytes=20000000').then(r=>r.arrayBuffer()).then(b=>console.log(b.byteLength))")
+    f"fetch('http://{IP}:{files.server_port}/20000000').then(r=>r.arrayBuffer())")
 json.dump({"name": "app", "version": "1.0.0", "dependencies": {"dep": "file:./dep", "typescript": "5.9.3"}}, open(f"{tmp}/app/package.json", "w"))
 subprocess.run(["npm", "install", "--package-lock-only", "--install-links", "--silent"], cwd=f"{tmp}/app", check=True, timeout=120)
 print("setup done")
 
 start = time.time()
-agent = subprocess.Popen([AGENT, "record", "-out", out, "-ready", ready, "-worker-pid", str(os.getpid())])
+agent = subprocess.Popen([AGENT, "record", "-out", out, "-ready", ready, "-worker-pid", str(os.getpid()), *sys.argv[2:]])
 while not os.path.exists(ready):
     if agent.poll() is not None:
         sys.exit("agent failed to start")
@@ -78,7 +100,7 @@ def f(n):
 ts = [threading.Thread(target=f, args=(n,)) for n in range(4)]
 for t in ts: t.start()
 for t in ts: t.join()'""")
-step("curl", f"curl -sfo /dev/null -H 'X-Test: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={SIZE}'")
+step("curl", f"curl -sSfo /dev/null -H 'X-Test: {SECRET}' http://{IP}:{files.server_port}/{SIZE}")
 SHORT = 3000
 step("short", f"for i in $(seq {SHORT}); do /bin/true; done")
 step("npm", "cd app && npm ci --install-links --cache ../npm-cache --silent --foreground-scripts")
@@ -118,7 +140,8 @@ wall = lambda k: s[k]["end_ms"] - s[k]["start_ms"]
 share = lambda k, f: s[k]["time"][f] / wall(k)
 
 check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "cached", "threads", "curl", "short", "npm", "server", "client", "mem", "mem-short", "oom"], list(s))
-check("cpu step is busy", share("cpu", "cpu_ms") > 0.9 and 0.85 < s["cpu"]["avg_cores"] < 1.1, s["cpu"]["avg_cores"])
+busy, cores = share("cpu", "cpu_ms"), s["cpu"]["avg_cores"]
+check("cpu step is busy", busy > 0.9 and 0.85 < cores < 1.1, f"{busy:.0%} of the time, {cores:.2f} cores")
 check("sleep step is idle", share("sleep", "idle_ms") > 0.95)
 check("disk step waits on disk", share("disk", "disk_ms") > 0.5, s["disk"]["time"])
 rx = s["curl"]["stat"]["rx"]
@@ -129,7 +152,7 @@ check("every short process seen", n == SHORT, n)
 npm = [c for c in s["npm"]["commands"] if c["label"] == "npm ci"]
 check("npm ci detected, with its children's downloads", npm and npm[0]["stat"]["rx"] > 24e6, npm and npm[0]["stat"]["rx"])
 hosts = {(d["process"], d["host"]) for d in rep["downloads"] if d["step"] == "npm"}
-check("postinstall download is separate", ("node install.js", "speed.cloudflare.com") in hosts, hosts)
+check("postinstall download is separate", ("node install.js", IP) in hosts, hosts)
 check("registry host name", any(h == "registry.npmjs.org" for _, h in hosts))
 check("local traffic is not a download", s["client"]["stat"]["rx"] == 0 and s["client"]["stat"]["rx_local"] > 0)
 srv = rec["tags"][s["server"]["tags"][0]]["stat"]
@@ -148,6 +171,15 @@ check("writes from threads", 100 <= dw["threads"] < 103, f"{dw['threads']:.1f} M
 own = sum(p["stat"]["disk_written"] for p in rec["procs"] if p["tag"] == rec["tags"][s["threads"]["tags"][0]]["id"]) / MB
 check("writes from threads are the process's", 100 <= own < 103, f"{own:.1f} MB")
 disk = rec["disk"]
+ends = [t["start_ms"] + (len(t["slices"] or []) - 1) * rec["slice_ms"] for t in rec["tags"]]
+check("samples stay in place", max(ends) <= rec["duration_ms"] + 1, f"every {rec['slice_ms']} ms, {len(disk['samples'])} samples")
+last = rec["tags"][s["curl"]["tags"][0]]
+got = [n for n, x in enumerate(last["slices"]) if x[3]]
+load = [x[0] / 1000 / rec["slice_ms"] for x in rec["tags"][s["cpu"]["tags"][0]]["slices"][1:int(wall("cpu") / rec["slice_ms"]) - 1]]
+off = sum(abs(x - 1) > 0.4 for x in load) / len(load)
+check("samples are even", off < 0.1, f"{off:.0%} far off, {min(load):.2f} to {max(load):.2f} cores")
+late = got[-1] * rec["slice_ms"] - (last["end_ms"] - last["start_ms"])  # curl exits right after its last data
+check("the download ends when curl does", -300 < late <= rec["slice_ms"], f"{late:+.0f} ms")
 check("machine's disks", disk["read"] > 300 * MB and disk["ops"] > 300 and sum(x[1] for x in disk["samples"]) == disk["read"], {k: disk[k] for k in ("read", "written", "ops", "busy_ms")})
 machine, kills = rec["memory"], rec.get("oom_kills", [])
 phys = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")

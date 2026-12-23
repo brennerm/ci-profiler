@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/brennerm/ci-profiler/internal/collect"
 	"github.com/brennerm/ci-profiler/internal/github"
@@ -28,7 +29,11 @@ func daemon(args []string) error {
 	out := fs.String("out", "/var/lib/ci-profiler", "directory for the reports, one directory per job")
 	api := fs.String("api", "https://api.github.com", "GitHub API to read step names from")
 	tokenFile := fs.String("token-file", "", "file with a token that may read Actions (needed for private repositories)")
+	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
 	_ = fs.Parse(args)
+	if err := collect.CheckInterval(*interval); err != nil {
+		return err
+	}
 
 	client := &github.Client{API: *api}
 	if *tokenFile != "" {
@@ -45,7 +50,7 @@ func daemon(args []string) error {
 	defer stop()
 
 	var wg sync.WaitGroup
-	err := collect.Daemon(ctx, func() error {
+	err := collect.Daemon(ctx, *interval, func() error {
 		log.Println("waiting for jobs")
 		return nil
 	}, func(rec *model.Recording) {

@@ -71,7 +71,7 @@ guard(async () => {
   const log = import_node_fs2.default.openSync(file("agent.log"), "w");
   const child = (0, import_node_child_process.spawn)(
     "sudo",
-    ["-n", agent, "record", "-out", file("recording.json"), "-ready", file("ready")],
+    ["-n", agent, "record", "-out", file("recording.json"), "-ready", file("ready"), "-interval", input("sample-interval") || "100ms"],
     { detached: true, stdio: ["ignore", log, log] }
   );
   let exited = false;

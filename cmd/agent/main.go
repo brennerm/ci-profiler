@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/brennerm/ci-profiler/internal/collect"
 	"github.com/brennerm/ci-profiler/internal/model"
@@ -44,7 +45,11 @@ func record(args []string) error {
 	out := fs.String("out", "recording.json", "where to write the recording")
 	ready := fs.String("ready", "", "file that gets this process's PID once recording has started")
 	worker := fs.Int("worker-pid", 0, "PID of the runner's worker (default: find it)")
+	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
 	_ = fs.Parse(args)
+	if err := collect.CheckInterval(*interval); err != nil {
+		return err
+	}
 
 	if *worker == 0 {
 		pid, err := collect.FindWorker("Runner.Worker")
@@ -58,7 +63,7 @@ func record(args []string) error {
 	// The terminal or parent step going away must not end the recording.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 
-	rec, err := collect.Record(ctx, *worker, func() error {
+	rec, err := collect.Record(ctx, *worker, *interval, func() error {
 		if *ready == "" {
 			return nil
 		}

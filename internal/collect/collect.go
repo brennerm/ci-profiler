@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"os"
 	"runtime"
@@ -29,7 +30,14 @@ import (
 	"github.com/brennerm/ci-profiler/internal/model"
 )
 
-const slice = 100 * time.Millisecond
+// CheckInterval says whether the sampling interval is sensible. Totals don't
+// depend on it, only how fine graphs and peaks are.
+func CheckInterval(d time.Duration) error {
+	if d < 10*time.Millisecond || d > 10*time.Second || d%time.Millisecond != 0 {
+		return fmt.Errorf("the sampling interval must be whole milliseconds between 10ms and 10s, not %s", d)
+	}
+	return nil
+}
 
 const (
 	evFork = iota + 1
@@ -60,7 +68,36 @@ type job struct {
 	tags   []*tagState
 }
 
+// add stores what happened since the last sample as the tag's first n intervals.
+func (t *tagState) add(n int, s model.Slice) {
+	have := len(t.Slices)
+	if n <= have && have > 0 { // the timer was early, or this is the last sample
+		l := &t.Slices[have-1]
+		for i, v := range s {
+			if i == model.SliceMem {
+				l[i] = max(l[i], v)
+			} else {
+				l[i] += v
+			}
+		}
+		return
+	}
+	// After missed samples, share it out so that later ones stay in place.
+	for left := uint64(max(1, n-have)); left > 0; left-- {
+		part := s
+		for i := range s {
+			if i != model.SliceMem {
+				part[i] = s[i] / left
+				s[i] -= part[i]
+			}
+		}
+		t.Slices = append(t.Slices, part)
+	}
+}
+
 type recorder struct {
+	slice time.Duration
+	begin uint64 // when the timer started
 	objs  bpfObjects
 	links []link.Link
 	mem   *link.Iter
@@ -86,8 +123,8 @@ func mono() uint64 {
 
 // Record profiles the children of worker until ctx ends. ready is called once
 // every program is attached.
-func Record(ctx context.Context, worker int, ready func() error) (*model.Recording, error) {
-	r := newRecorder()
+func Record(ctx context.Context, worker int, slice time.Duration, ready func() error) (*model.Recording, error) {
+	r := newRecorder(slice)
 	if err := r.load(false); err != nil {
 		return nil, err
 	}
@@ -109,8 +146,8 @@ func Record(ctx context.Context, worker int, ready func() error) (*model.Recordi
 // Daemon records every job of every runner on this machine until ctx ends.
 // done gets each recording when its job has finished, and must not block.
 // Jobs that were already running are left out.
-func Daemon(ctx context.Context, ready func() error, done func(*model.Recording)) error {
-	r := newRecorder()
+func Daemon(ctx context.Context, slice time.Duration, ready func() error, done func(*model.Recording)) error {
+	r := newRecorder(slice)
 	if err := r.load(true); err != nil {
 		return err
 	}
@@ -123,14 +160,14 @@ func Daemon(ctx context.Context, ready func() error, done func(*model.Recording)
 	return err
 }
 
-func newRecorder() *recorder {
-	return &recorder{jobs: map[uint32]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
+func newRecorder(slice time.Duration) *recorder {
+	return &recorder{slice: slice, jobs: map[uint32]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
 }
 
 func (r *recorder) newJob(worker uint32, t0 uint64) *job {
 	j := &job{worker: worker, t0: t0, disks: diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}}
 	started := time.Now().Add(-time.Duration(mono() - t0)).UTC()
-	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(slice.Milliseconds())}
+	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(r.slice.Milliseconds())}
 	var u unix.Utsname
 	if unix.Uname(&u) == nil {
 		j.rec.Kernel = unix.ByteSliceToString(u.Release[:])
@@ -179,7 +216,8 @@ func (r *recorder) run(ctx context.Context, ready func() error) (uint64, error) 
 		return 0, err
 	}
 
-	tick := time.NewTicker(slice)
+	r.begin = mono()
+	tick := time.NewTicker(r.slice)
 	defer tick.Stop()
 	for run := true; run; {
 		select {
@@ -495,7 +533,17 @@ func (r *recorder) host(raw [4]uint32, first uint64) string {
 	return host
 }
 
+// ticks returns how often the timer has fired by then. Samples follow shortly
+// after, so counting this way is safe from small delays.
+func (r *recorder) ticks(ts uint64) int {
+	return int(math.Floor(float64(int64(ts-r.begin)) / float64(r.slice)))
+}
+
 func (r *recorder) sample() {
+	// These can take a moment, so read the clock after them, right before the counters.
+	mem := r.memory(mono())
+	total, avail := machineMemory()
+	disks := diskStats()
 	now := mono()
 	running := map[uint32]uint64{}
 	for cpu := range uint32(runtime.NumCPU()) {
@@ -504,9 +552,6 @@ func (r *recorder) sample() {
 			running[c.Tag] += now - c.Ts
 		}
 	}
-	mem := r.memory(now)
-	total, avail := machineMemory()
-	disks := diskStats()
 	sampleJob := func(j *job) {
 		j.disk(disks, uint64(j.ms(now)))
 		if total > 0 {
@@ -520,7 +565,8 @@ func (r *recorder) sample() {
 				continue
 			}
 			s.Cpu += running[uint32(t.ID)]
-			t.Slices = append(t.Slices, model.Slice{
+			n := r.ticks(now) - r.ticks(j.t0+uint64(t.Start*1e6))
+			t.add(n, model.Slice{
 				sub(s.Cpu, t.last.Cpu) / 1000, sub(s.Runq, t.last.Runq) / 1000,
 				sub(s.Io, t.last.Io) / 1000, sub(s.Rx, t.last.Rx), mem[uint32(t.ID)],
 				sub(s.DiskRead, t.last.DiskRead), sub(s.DiskWritten, t.last.DiskWritten),
@@ -569,7 +615,7 @@ func (r *recorder) memory(now uint64) map[uint32]uint64 {
 		p := &j.procs[i]
 		// Until a new process runs its own program, it only has its parent's memory.
 		// Those that never do are workers of their own once they live on.
-		if !p.Exec && j.ms(now)-p.Start < 2*j.rec.SliceMS {
+		if !p.Exec && j.ms(now)-p.Start < 200 {
 			continue
 		}
 		n := m.Pages * pageSize
