@@ -499,5 +499,13 @@
         }
       ]
     }
+  ],
+  "links": [
+    {
+      "type": "link",
+      "title": "Overview",
+      "url": "/d/ci-overview",
+      "icon": "dashboard"
+    }
   ]
 }

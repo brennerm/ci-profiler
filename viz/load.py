@@ -126,11 +126,31 @@ def load(path):
                                                                                 "from_ms": str(first), "to_ms": str(last),
                                                                                 **{k: run.get(v, "") for k, v in RUN_LABELS.items()}})}
             for ms in range(0, int(rec["duration_ms"]), 500)]
+    # Totals per run, one sample each at the end of the job. Without a job ID, so that the
+    # series stay few and can be compared over time. Local tests belong to no workflow.
+    totals = {k: [] for k in ("ci_job_duration_seconds", "ci_step_duration_seconds", "ci_step_cpu_seconds", "ci_step_received_bytes", "ci_step_time_seconds")}
+    if run:
+        group = {"repository": run["repository"], "workflow": run["workflow"], "job_name": job_name}
+
+        def total(name, value, **labels):
+            totals[name].append({"timeUnixNano": ns(rec["duration_ms"]), "asDouble": value, "attributes": attrs({**group, **labels})})
+
+        total("ci_job_duration_seconds", rec["duration_ms"] / 1000)
+        seen = {}
+        for s in rep["steps"]:
+            seen[s["name"]] = n = seen.get(s["name"], 0) + 1
+            name = s["name"] if n == 1 else f"{s['name']} ({n})"
+            total("ci_step_duration_seconds", (s["end_ms"] - s["start_ms"]) / 1000, step=name)
+            total("ci_step_cpu_seconds", s["stat"]["cpu_ns"] / 1e9, step=name)
+            total("ci_step_received_bytes", s["stat"]["rx"], step=name)
+            for k, v in s["time"].items():
+                total("ci_step_time_seconds", v / 1000, step=name, activity=k.removesuffix("_ms"))
     metric = lambda name, pts: {"name": name, "gauge": {"dataPoints": sorted(pts, key=lambda p: int(p["timeUnixNano"]))}}
     post(PROM, {"resourceMetrics": [{"resource": {"attributes": attrs({"service.name": "ci-profiler"})}, "scopeMetrics": [{
         "scope": {"name": "ci-profiler"}, "metrics": [
             metric("ci_job_info", info), metric("ci_step_cpu_cores", points["cores"]), metric("ci_step_cpu_waiting_threads", points["cpu_wait"]),
-            metric("ci_step_disk_waiting_threads", points["disk_wait"]), metric("ci_step_receive_bytes_per_second", points["receive"])]}]}]})
+            metric("ci_step_disk_waiting_threads", points["disk_wait"]), metric("ci_step_receive_bytes_per_second", points["receive"]),
+            *(metric(k, v) for k, v in totals.items() if v)]}]}]})
     q = urllib.parse.urlencode({"var-job": job_id, "from": first, "to": last})
     print(f"{job_name}: {sum(map(len, services.values()))} spans, {sum(map(len, points.values()))} samples\n  {GRAFANA}/d/ci-job?{q}")
 

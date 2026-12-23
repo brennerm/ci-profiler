@@ -72,6 +72,8 @@ make viz-load REPORTS=reports   # prints a link per job
 make viz-stop                   # keeps the data
 ```
 
+The [overview](http://localhost:3000/d/ci-overview) adds up all projects by workflow, job and step. [Single jobs](http://localhost:3000/d/ci-job) shows one job in detail.
+
 Everything listens on localhost only. To open Grafana to your local network, without a login, put `GRAFANA_BIND=0.0.0.0` in `viz/.env` and run `make viz` again. Reports must be less than 30 days old, and processes shorter than 5 ms are left out of the traces.
 
 ## Development
