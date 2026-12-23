@@ -12,7 +12,7 @@ image:
 generate:
 	$(RUN) 'go generate ./...'
 check:
-	$(RUN) 'test -z "$$(gofmt -l cmd internal)"; go vet ./...; go test ./...'
+	$(RUN) 'test -z "$$(gofmt -l cmd internal)"; go vet ./...; go test ./...; npm test --silent'
 build: generate
 	$(RUN) 'for a in amd64 arm64; do CGO_ENABLED=0 GOARCH=$$a go build -trimpath -ldflags "-s -w" -o bin/agent-linux-$$a ./cmd/agent; done'
 action:

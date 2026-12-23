@@ -106238,12 +106238,16 @@ async function guard(fn) {
   }
   process.exit(0);
 }
+function upToDate(steps, since) {
+  const current = steps.findLastIndex((s) => s.status === "in_progress");
+  return current > 0 && Date.parse(steps[current].started_at) >= Math.floor(since / 1e3) * 1e3 && steps.slice(0, current).every((s) => s.status === "completed");
+}
 
 // action/post.js
-async function fetchJob(id) {
+async function fetchJob(id, since) {
   const url2 = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/jobs/${id}`;
   let job;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     if (i) await sleep(1e3);
     const res = await fetch(url2, {
       headers: { Authorization: `Bearer ${input("token")}`, Accept: "application/vnd.github+json" },
@@ -106251,13 +106255,12 @@ async function fetchJob(id) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     job = await res.json();
-    const steps = job.steps ?? [];
-    const current = steps.findLastIndex((s) => s.status === "in_progress");
-    if (current > 0 && steps.slice(0, current).every((s) => s.status === "completed")) break;
+    if (upToDate(job.steps ?? [], since)) break;
   }
   return job;
 }
 guard(async () => {
+  const since = Date.now() - process.uptime() * 1e3;
   const { STATE_agent: agent, STATE_pid: pid } = process.env;
   if (!agent || !pid) return;
   (0, import_node_child_process.execFileSync)("sudo", ["-n", "kill", "-TERM", pid]);
@@ -106267,7 +106270,7 @@ guard(async () => {
   const id = input("job-id");
   const args = ["report", "-in", file("recording.json"), "-job-id", id, "-self", process.env.GITHUB_ACTION, "-md", file("summary.md"), "-json", file("report.json")];
   try {
-    const { name, steps } = await fetchJob(id);
+    const { name, steps } = await fetchJob(id, since);
     import_node_fs3.default.writeFileSync(file("job.json"), JSON.stringify({ name, steps }));
     args.push("-steps", file("job.json"));
   } catch (e) {

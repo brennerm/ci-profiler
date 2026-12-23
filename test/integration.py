@@ -43,7 +43,11 @@ while not os.path.exists(ready):
 
 step("cpu", "timeout 3 sh -c 'while :; do :; done' || true")
 step("sleep", "sleep 3")
-step("disk", "dd if=big of=/dev/null bs=1M iflag=direct status=none")
+# O_DIRECT needs an aligned buffer, which mmap gives and not every dd has.
+step("disk", """python3 -c '
+import mmap, os
+f, buf = os.open("big", os.O_RDONLY | os.O_DIRECT), mmap.mmap(-1, 1 << 20)
+while os.readv(f, [buf]): pass'""")
 step("curl", f"curl -sfo /dev/null -H 'X-Test: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={SIZE}'")
 SHORT = 3000
 step("short", f"for i in $(seq {SHORT}); do /bin/true; done")
