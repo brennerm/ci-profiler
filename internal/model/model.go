@@ -76,16 +76,21 @@ type Lost struct {
 }
 
 type Recording struct {
-	Version   int       `json:"version"`
-	Kernel    string    `json:"kernel"`
-	CPUs      int       `json:"cpus"`
-	StartedAt time.Time `json:"started_at"`
-	Duration  float64   `json:"duration_ms"`
-	SliceMS   float64   `json:"slice_ms"`
-	AgentCPU  uint64    `json:"agent_cpu_ns"`
-	Untagged  Stat      `json:"untagged"`
-	Lost      Lost      `json:"lost"`
-	Tags      []Tag     `json:"tags"`
-	Procs     []Proc    `json:"procs"`
-	Conns     []Conn    `json:"conns"`
+	Version int `json:"version"`
+	// Daemon: recorded from outside the job. Untagged is then everything else on
+	// the machine, and Procs has only the job's own processes.
+	Daemon bool `json:"daemon,omitempty"`
+	// GitHub has the variables that identify the job, only set by the daemon.
+	GitHub    map[string]string `json:"github,omitempty"`
+	Kernel    string            `json:"kernel"`
+	CPUs      int               `json:"cpus"`
+	StartedAt time.Time         `json:"started_at"`
+	Duration  float64           `json:"duration_ms"`
+	SliceMS   float64           `json:"slice_ms"`
+	AgentCPU  uint64            `json:"agent_cpu_ns"`
+	Untagged  Stat              `json:"untagged"`
+	Lost      Lost              `json:"lost"`
+	Tags      []Tag             `json:"tags"`
+	Procs     []Proc            `json:"procs"`
+	Conns     []Conn            `json:"conns"`
 }

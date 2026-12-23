@@ -20,6 +20,28 @@ steps:
 
 The job summary then shows time per step, the longest commands, downloads by command and host, and a timeline. The full data is in the `ci-profile-<job id>` artifact. If the profiler fails, it prints a warning and your job carries on.
 
+## Self-hosted runners
+
+On your own Linux machines, the agent can run as a service next to the runner. It notices every job by itself, so **workflows don't change**, and it also sees the steps before and after yours, such as checkout.
+
+Copy the agent to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Each job then gets a directory in `/var/lib/ci-profiler` with `report.json` and `summary.md`. Old reports are not deleted.
+
+- Several runners on one machine are kept apart.
+- Step names come from GitHub's API. Private repositories need `-token-file` with a token that may read Actions.
+- Jobs that already ran when the agent started are skipped. Work inside Docker containers isn't matched to a job.
+- Nothing appears on GitHub itself, because the agent is not part of the workflow.
+
+`selfhosted/vm` has a throwaway VM with a runner for testing. Jobs in it reach the internet, but not your machine or local network. It needs Docker and `/dev/kvm`:
+
+```sh
+make vm                       # boots it
+make vm-runner REPO=you/repo  # installs the agent and registers a runner
+make vm-watch                 # loads each finished job into Grafana (make viz)
+make vm-remove REPO=you/repo  # takes the runner off GitHub and deletes the VM
+```
+
+Don't attach a self-hosted runner to a public repository permanently: pull requests can run code on it.
+
 ## Limits
 
 - Linux VMs only (x86-64 and ARM64): GitHub-hosted `ubuntu-*`, but not `ubuntu-slim`, and not jobs with `container:`.

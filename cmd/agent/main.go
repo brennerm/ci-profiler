@@ -18,13 +18,15 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fail(fmt.Errorf("usage: agent record|report [flags]"))
+		fail(fmt.Errorf("usage: agent record|report|daemon [flags]"))
 	}
 	switch os.Args[1] {
 	case "record":
 		fail(record(os.Args[2:]))
 	case "report":
 		fail(makeReport(os.Args[2:]))
+	case "daemon":
+		fail(daemon(os.Args[2:]))
 	default:
 		fail(fmt.Errorf("unknown command %q", os.Args[1]))
 	}

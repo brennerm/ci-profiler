@@ -1,0 +1,17 @@
+[Unit]
+Description=Profiles the jobs of this machine's GitHub Actions runners
+After=network-online.target
+
+[Service]
+# For private repositories add: -token-file /etc/ci-profiler/token
+ExecStart=/usr/local/bin/ci-profiler daemon -out /var/lib/ci-profiler
+StateDirectory=ci-profiler
+Restart=on-failure
+# Root, because loading eBPF and reading other users' processes needs it.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

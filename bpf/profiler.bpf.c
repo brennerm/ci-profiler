@@ -7,7 +7,7 @@
 
 char LICENSE[] SEC("license") = "Dual MIT/GPL";
 
-#define MAX_TAGS 1024
+#define MAX_TAGS 4096 /* at the same time */
 #define MAX_CPUS 1024
 #define ARGS_LEN 512
 #define FILE_LEN 128
@@ -16,7 +16,10 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 /* A tag identifies one direct child of the runner's worker and everything it
  * started. Tag 0 is everything else on the machine. */
 
-volatile const __u32 worker_tgid;
+/* false: the agent has listed one worker, and everything else on the machine is
+ * reported as tag 0. true: workers are found as they start, and only their
+ * children are reported, because the machine may do unrelated things. */
+volatile const bool daemon_mode;
 
 struct stat {
 	__u64 cpu, runq, io, sleep; /* ns, summed over threads */
@@ -33,7 +36,7 @@ struct tinfo { __u64 ts; __u32 tag; __u32 state; };
 enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
-struct ev_exec { struct ev_hdr h; __u32 args_len; __u32 pad; char file[FILE_LEN]; char args[ARGS_LEN]; };
+struct ev_exec { struct ev_hdr h; __u32 args_len; __u32 is_worker; char file[FILE_LEN]; char args[ARGS_LEN]; };
 struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
@@ -44,7 +47,9 @@ const struct ev_exit *_u3 __attribute__((unused));
 const struct ev_dns *_u4 __attribute__((unused));
 
 struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 16 << 20); } events SEC(".maps");
-struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, MAX_TAGS); __type(key, __u32); __type(value, struct stat); } tags SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 256); __type(key, __u32); __type(value, __u8); } workers SEC(".maps");
+/* The agent adds tag 0 and removes the tags of finished jobs. */
+struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, MAX_TAGS); __type(key, __u32); __type(value, struct stat); } tags SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct pkey); __type(value, struct stat); } procs SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct ckey); __type(value, struct conn); } conns SEC(".maps");
 /* Indexed by CPU, so the agent can add the time of whatever is running now. */
@@ -64,8 +69,10 @@ static __always_inline struct pkey key_of(struct task_struct *t)
 
 static __always_inline struct stat *tag_stat(__u32 tag) { return bpf_map_lookup_elem(&tags, &tag); }
 
-static __always_inline struct stat *proc_stat(struct task_struct *t)
+static __always_inline struct stat *proc_stat(struct task_struct *t, __u32 tag)
 {
+	if (daemon_mode && !tag)
+		return 0;
 	/* The exit event has already reported and removed this process. */
 	if ((BPF_CORE_READ(t, flags) & PF_EXITING) && BPF_CORE_READ(t, signal, live.counter) == 0)
 		return 0;
@@ -87,7 +94,7 @@ static __always_inline void wait_done(struct task_struct *t, struct tinfo *ti, _
 	__u32 st = ti->state;
 	if (st == ST_RUNNING || !ti->ts || now < ti->ts)
 		return;
-	struct stat *a = tag_stat(ti->tag), *b = proc_stat(t);
+	struct stat *a = tag_stat(ti->tag), *b = proc_stat(t, ti->tag);
 	if (a)
 		add(st == ST_RUNNABLE ? &a->runq : st == ST_IO ? &a->io : &a->sleep, d);
 	if (b)
@@ -107,7 +114,7 @@ int BPF_PROG(on_switch, bool preempt, struct task_struct *prev, struct task_stru
 		struct tinfo *ti = bpf_task_storage_get(&tasks, prev, 0, 0);
 		__u32 tag = ti ? ti->tag : 0;
 		if (c->ts) {
-			struct stat *a = tag_stat(tag), *b = proc_stat(prev);
+			struct stat *a = tag_stat(tag), *b = proc_stat(prev, tag);
 			if (a)
 				add(&a->cpu, now - c->ts);
 			if (b)
@@ -158,9 +165,11 @@ int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 	__u32 tag = pi ? pi->tag : 0;
 	__u64 now = bpf_ktime_get_ns();
 
-	if (new_proc && parent->tgid == worker_tgid) {
+	__u32 ppid = parent->tgid;
+	if (new_proc && bpf_map_lookup_elem(&workers, &ppid)) {
+		struct stat zero = {};
 		tag = __sync_fetch_and_add(&next_tag, 1);
-		if (tag >= MAX_TAGS) {
+		if (bpf_map_update_elem(&tags, &tag, &zero, BPF_NOEXIST)) {
 			add(&lost_tags, 1);
 			tag = 0;
 		} else {
@@ -172,10 +181,10 @@ int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 		if (!bpf_task_storage_get(&tasks, child, &init, BPF_LOCAL_STORAGE_GET_F_CREATE))
 			add(&lost_procs, 1);
 	}
-	if (!new_proc)
+	if (!new_proc || (daemon_mode && !tag))
 		return 0;
 
-	proc_stat(child);
+	proc_stat(child, tag);
 	struct ev_fork *e = RESERVE(struct ev_fork);
 	if (!e)
 		return 0;
@@ -183,7 +192,7 @@ int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 	e->h.tag = tag;
 	e->h.ts = now;
 	e->h.p = key_of(child);
-	e->ppid = parent->tgid;
+	e->ppid = ppid;
 	e->is_root = root;
 	bpf_ringbuf_submit(e, 0);
 	return 0;
@@ -193,11 +202,29 @@ SEC("tp_btf/sched_process_exec")
 int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *bprm)
 {
 	struct tinfo *ti = bpf_task_storage_get(&tasks, p, 0, 0);
+	__u32 tag = ti ? ti->tag : 0;
+	bool worker = false;
+	if (daemon_mode && !tag) {
+		/* A job can't pass for a worker, because its processes have a tag. */
+		static const char name[] = "Runner.Worker";
+		char comm[16];
+		BPF_CORE_READ_STR_INTO(&comm, p, comm);
+		if (__builtin_memcmp(comm, name, sizeof(name)))
+			return 0;
+		__u32 tgid = p->tgid;
+		__u8 one = 1;
+		if (bpf_map_update_elem(&workers, &tgid, &one, BPF_ANY)) {
+			add(&lost_tags, 1);
+			return 0;
+		}
+		worker = true;
+	}
 	struct ev_exec *e = RESERVE(struct ev_exec);
 	if (!e)
 		return 0;
 	e->h.type = EV_EXEC;
-	e->h.tag = ti ? ti->tag : 0;
+	e->h.tag = tag;
+	e->is_worker = worker;
 	e->h.ts = bpf_ktime_get_ns();
 	e->h.p = key_of(p);
 	if (bpf_probe_read_kernel_str(e->file, sizeof(e->file), bprm->filename) < 0)
@@ -217,11 +244,13 @@ int BPF_PROG(on_exit, struct task_struct *p)
 	if (BPF_CORE_READ(p, signal, live.counter) != 0)
 		return 0;
 	struct pkey k = key_of(p);
+	__u32 tgid = k.tgid;
+	bool worker = daemon_mode && !bpf_map_delete_elem(&workers, &tgid);
 	struct stat *s = bpf_map_lookup_elem(&procs, &k), copy = {};
 	if (s)
 		copy = *s;
 	/* Several threads can see live == 0; only the one that deletes reports. */
-	if (!s || bpf_map_delete_elem(&procs, &k))
+	if ((!s || bpf_map_delete_elem(&procs, &k)) && !worker)
 		return 0;
 
 	__u64 now = bpf_ktime_get_ns();
@@ -261,12 +290,13 @@ static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 	k.port = bpf_ntohs(sk->__sk_common.skc_dport);
 
 	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
-	struct stat *a = tag_stat(ti ? ti->tag : 0), *b = proc_stat(t);
+	__u32 tag = ti ? ti->tag : 0;
+	struct stat *a = tag_stat(tag), *b = proc_stat(t, tag);
 	if (a)
 		add(rx ? (local ? &a->rx_local : &a->rx) : (local ? &a->tx_local : &a->tx), bytes);
 	if (b)
 		add(rx ? (local ? &b->rx_local : &b->rx) : (local ? &b->tx_local : &b->tx), bytes);
-	if (local)
+	if (local || (daemon_mode && !tag))
 		return;
 
 	__u64 now = bpf_ktime_get_ns();

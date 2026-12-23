@@ -1,0 +1,22 @@
+# Runs on a self-hosted runner next to the profiler's daemon. Nothing here mentions the profiler.
+# Only started by hand: a public repository's runner must never pick up pull requests.
+name: Self-hosted
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  build:
+    strategy: { matrix: { variant: [a, b] } }
+    runs-on: ci-profiler-vm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm run build
+      - name: Burn
+        run: test/burn.sh ${{ matrix.variant }} 3
+      - uses: ./test/composite
+      - uses: ./test/js-action
+      - name: Download
+        run: curl -sfo /dev/null "https://speed.cloudflare.com/__down?bytes=50000000"

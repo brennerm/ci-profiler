@@ -59,10 +59,10 @@ type bpfEvExec struct {
 		Ts   uint64
 		P    bpfPkey
 	}
-	ArgsLen uint32
-	Pad     uint32
-	File    [128]int8
-	Args    [512]int8
+	ArgsLen  uint32
+	IsWorker uint32
+	File     [128]int8
+	Args     [512]int8
 }
 
 type bpfEvExit struct {
@@ -128,6 +128,7 @@ const (
 	bpfMapProcs      = "procs"
 	bpfMapTags       = "tags"
 	bpfMapTasks      = "tasks"
+	bpfMapWorkers    = "workers"
 	bpfProgOnExec    = "on_exec"
 	bpfProgOnExit    = "on_exit"
 	bpfProgOnFork    = "on_fork"
@@ -140,12 +141,12 @@ const (
 	bpfVarU2         = "_u2"
 	bpfVarU3         = "_u3"
 	bpfVarU4         = "_u4"
+	bpfVarDaemonMode = "daemon_mode"
 	bpfVarLostConns  = "lost_conns"
 	bpfVarLostEvents = "lost_events"
 	bpfVarLostProcs  = "lost_procs"
 	bpfVarLostTags   = "lost_tags"
 	bpfVarNextTag    = "next_tag"
-	bpfVarWorkerTgid = "worker_tgid"
 )
 
 // loadBpf returns the embedded CollectionSpec for bpf.
@@ -204,12 +205,13 @@ type bpfProgramSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type bpfMapSpecs struct {
-	Conns  *ebpf.MapSpec `ebpf:"conns"`
-	Cpus   *ebpf.MapSpec `ebpf:"cpus"`
-	Events *ebpf.MapSpec `ebpf:"events"`
-	Procs  *ebpf.MapSpec `ebpf:"procs"`
-	Tags   *ebpf.MapSpec `ebpf:"tags"`
-	Tasks  *ebpf.MapSpec `ebpf:"tasks"`
+	Conns   *ebpf.MapSpec `ebpf:"conns"`
+	Cpus    *ebpf.MapSpec `ebpf:"cpus"`
+	Events  *ebpf.MapSpec `ebpf:"events"`
+	Procs   *ebpf.MapSpec `ebpf:"procs"`
+	Tags    *ebpf.MapSpec `ebpf:"tags"`
+	Tasks   *ebpf.MapSpec `ebpf:"tasks"`
+	Workers *ebpf.MapSpec `ebpf:"workers"`
 }
 
 // bpfVariableSpecs contains global variables before they are loaded into the kernel.
@@ -220,12 +222,12 @@ type bpfVariableSpecs struct {
 	U2         *ebpf.VariableSpec `ebpf:"_u2"`
 	U3         *ebpf.VariableSpec `ebpf:"_u3"`
 	U4         *ebpf.VariableSpec `ebpf:"_u4"`
+	DaemonMode *ebpf.VariableSpec `ebpf:"daemon_mode"`
 	LostConns  *ebpf.VariableSpec `ebpf:"lost_conns"`
 	LostEvents *ebpf.VariableSpec `ebpf:"lost_events"`
 	LostProcs  *ebpf.VariableSpec `ebpf:"lost_procs"`
 	LostTags   *ebpf.VariableSpec `ebpf:"lost_tags"`
 	NextTag    *ebpf.VariableSpec `ebpf:"next_tag"`
-	WorkerTgid *ebpf.VariableSpec `ebpf:"worker_tgid"`
 }
 
 // bpfObjects contains all objects after they have been loaded into the kernel.
@@ -248,12 +250,13 @@ func (o *bpfObjects) Close() error {
 //
 // It can be passed to loadBpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type bpfMaps struct {
-	Conns  *ebpf.Map `ebpf:"conns"`
-	Cpus   *ebpf.Map `ebpf:"cpus"`
-	Events *ebpf.Map `ebpf:"events"`
-	Procs  *ebpf.Map `ebpf:"procs"`
-	Tags   *ebpf.Map `ebpf:"tags"`
-	Tasks  *ebpf.Map `ebpf:"tasks"`
+	Conns   *ebpf.Map `ebpf:"conns"`
+	Cpus    *ebpf.Map `ebpf:"cpus"`
+	Events  *ebpf.Map `ebpf:"events"`
+	Procs   *ebpf.Map `ebpf:"procs"`
+	Tags    *ebpf.Map `ebpf:"tags"`
+	Tasks   *ebpf.Map `ebpf:"tasks"`
+	Workers *ebpf.Map `ebpf:"workers"`
 }
 
 func (m *bpfMaps) Close() error {
@@ -264,6 +267,7 @@ func (m *bpfMaps) Close() error {
 		m.Procs,
 		m.Tags,
 		m.Tasks,
+		m.Workers,
 	)
 }
 
@@ -275,12 +279,12 @@ type bpfVariables struct {
 	U2         *ebpf.Variable `ebpf:"_u2"`
 	U3         *ebpf.Variable `ebpf:"_u3"`
 	U4         *ebpf.Variable `ebpf:"_u4"`
+	DaemonMode *ebpf.Variable `ebpf:"daemon_mode"`
 	LostConns  *ebpf.Variable `ebpf:"lost_conns"`
 	LostEvents *ebpf.Variable `ebpf:"lost_events"`
 	LostProcs  *ebpf.Variable `ebpf:"lost_procs"`
 	LostTags   *ebpf.Variable `ebpf:"lost_tags"`
 	NextTag    *ebpf.Variable `ebpf:"next_tag"`
-	WorkerTgid *ebpf.Variable `ebpf:"worker_tgid"`
 }
 
 // bpfPrograms contains all programs after they have been loaded into the kernel.
