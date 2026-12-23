@@ -121,23 +121,27 @@ type bpfPkey struct {
 }
 
 type bpfStat struct {
-	_       structs.HostLayout
-	Cpu     uint64
-	Runq    uint64
-	Io      uint64
-	Sleep   uint64
-	Rx      uint64
-	Tx      uint64
-	RxLocal uint64
-	TxLocal uint64
-	Peak    uint64
+	_           structs.HostLayout
+	Cpu         uint64
+	Runq        uint64
+	Io          uint64
+	Sleep       uint64
+	Rx          uint64
+	Tx          uint64
+	RxLocal     uint64
+	TxLocal     uint64
+	DiskRead    uint64
+	DiskWritten uint64
+	Peak        uint64
 }
 
 type bpfTinfo struct {
-	_     structs.HostLayout
-	Ts    uint64
-	Tag   uint32
-	State uint32
+	_           structs.HostLayout
+	Ts          uint64
+	Tag         uint32
+	State       uint32
+	DiskRead    uint64
+	DiskWritten uint64
 }
 
 // Names of all BPF objects in the ELF.

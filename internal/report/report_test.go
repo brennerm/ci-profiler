@@ -30,12 +30,13 @@ func TestBuild(t *testing.T) {
 		Procs: []model.Proc{
 			{Parent: -1, Tag: 1, Start: 0, End: 3000, Label: "bash (step script)", Exec: true},
 			{Parent: 0, Tag: 1, Start: 0, End: 2900, Label: "sudo", Exec: true},
-			{Parent: 1, Tag: 1, Start: 10, End: 2900, Label: "npm ci", Tool: true, Exec: true, TreeMem: 3e8, OOM: true, Stat: model.Stat{CPU: 1e9, RX: 6e6}},
-			{Parent: 2, Tag: 1, Start: 100, End: 2000, Label: "node install.js", Exec: true, Stat: model.Stat{CPU: 1e9, RX: 2e6}},
+			{Parent: 1, Tag: 1, Start: 10, End: 2900, Label: "npm ci", Tool: true, Exec: true, TreeMem: 3e8, OOM: true, Stat: model.Stat{CPU: 1e9, RX: 6e6, DiskRead: 7e6, DiskWritten: 9e6}},
+			{Parent: 2, Tag: 1, Start: 100, End: 2000, Label: "node install.js", Exec: true, Stat: model.Stat{CPU: 1e9, RX: 2e6, DiskWritten: 2e6}},
 			{Parent: -1, Tag: 0, Start: 0, End: 5000, Label: "dockerd", Stat: model.Stat{CPU: 1e9}},
 		},
 		Tags:     []model.Tag{{ID: 1, Action: "__run", EnvOK: true, Root: 0, End: 3000, Stat: model.Stat{CPU: 2e9, RX: 8e6}, Slices: []model.Slice{{100000, 0, 0, 8e6, 4e8}}}},
 		Memory:   model.Memory{Total: 16e9, Peak: 15e9},
+		Disk:     model.Disk{Read: 5e6, Written: 3e6, Ops: 42, Busy: 2500, Samples: [][4]uint64{{100, 5e6, 3e6, 42}}},
 		OOMKills: []model.OOMKill{{Time: 2900, Label: "npm ci", Proc: 2}, {Label: "java", Proc: -1}},
 		Untagged: model.Stat{CPU: 1e9},
 		Conns:    []model.Conn{{Proc: 2, Host: "registry.npmjs.org", RX: 6e6}, {Proc: 3, Host: "cdn.example.com", RX: 2e6}},
@@ -55,7 +56,7 @@ func TestBuild(t *testing.T) {
 	}
 	md := r.Markdown()
 	for _, want := range []string{"`npm ci`", "8.0 MB", "`dockerd`", "npm ci (2.9 s) :10, 2900",
-		"400.0 MB |", "300.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "killed `npm ci` in", "killed `java` outside"} {
+		"400.0 MB |", "300.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}

@@ -19,6 +19,7 @@ struct mm_struct {
 	unsigned long hiwater_rss;
 	struct percpu_counter rss_stat[NR_MM_COUNTERS]; /* another type before Linux 6.2 */
 } CORE;
+struct task_io_accounting { __u64 read_bytes, write_bytes; } CORE;
 struct task_struct {
 	int pid, tgid;
 	char comm[16];
@@ -30,6 +31,7 @@ struct task_struct {
 	struct task_struct *real_parent;
 	struct signal_struct *signal;
 	struct mm_struct *mm;
+	struct task_io_accounting ioac;
 } CORE;
 struct linux_binprm { const char *filename; } CORE;
 

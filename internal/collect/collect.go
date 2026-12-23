@@ -52,7 +52,8 @@ type job struct {
 	t0     uint64  // CLOCK_MONOTONIC at the start
 	base   bpfStat // tag 0 at the start
 	lost0  model.Lost
-	cpu0   uint64 // the agent's own CPU time at the start
+	disks  map[string]diskStat // at the last sample
+	cpu0   uint64              // the agent's own CPU time at the start
 	procs  []model.Proc
 	byKey  map[bpfPkey]int
 	byPID  map[uint32]int
@@ -127,7 +128,7 @@ func newRecorder() *recorder {
 }
 
 func (r *recorder) newJob(worker uint32, t0 uint64) *job {
-	j := &job{worker: worker, t0: t0, cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}}
+	j := &job{worker: worker, t0: t0, disks: diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}}
 	started := time.Now().Add(-time.Duration(mono() - t0)).UTC()
 	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(slice.Milliseconds())}
 	var u unix.Utsname
@@ -505,7 +506,9 @@ func (r *recorder) sample() {
 	}
 	mem := r.memory(now)
 	total, avail := machineMemory()
+	disks := diskStats()
 	sampleJob := func(j *job) {
+		j.disk(disks, uint64(j.ms(now)))
 		if total > 0 {
 			m := &j.rec.Memory
 			m.Total, m.Peak = total, max(m.Peak, total-avail)
@@ -520,6 +523,7 @@ func (r *recorder) sample() {
 			t.Slices = append(t.Slices, model.Slice{
 				sub(s.Cpu, t.last.Cpu) / 1000, sub(s.Runq, t.last.Runq) / 1000,
 				sub(s.Io, t.last.Io) / 1000, sub(s.Rx, t.last.Rx), mem[uint32(t.ID)],
+				sub(s.DiskRead, t.last.DiskRead), sub(s.DiskWritten, t.last.DiskWritten),
 			})
 			s.Cpu = max(s.Cpu, t.last.Cpu)
 			t.last = s
@@ -535,7 +539,7 @@ func (r *recorder) sample() {
 
 var pageSize = uint64(os.Getpagesize())
 
-// memory updates the peaks of every process and returns the bytes in use per tag.
+// memory updates the peaks of every process and what each has done on disk, and returns the bytes in use per tag.
 func (r *recorder) memory(now uint64) map[uint32]uint64 {
 	use := map[uint32]uint64{}
 	f, err := r.mem.Open()
@@ -580,6 +584,63 @@ func (r *recorder) memory(now uint64) map[uint32]uint64 {
 		p.TreeMem = max(p.TreeMem, n)
 	}
 	return use
+}
+
+type diskStat struct{ read, written, ops, busyMS uint64 }
+
+// diskStats reads the counters of physical disks. Partitions, loop devices and
+// the like would count the same data again.
+func diskStats() map[string]diskStat {
+	res := map[string]diskStat{}
+	b, _ := os.ReadFile("/proc/diskstats")
+	for l := range strings.Lines(string(b)) {
+		f := strings.Fields(l)
+		if len(f) < 13 {
+			continue
+		}
+		if !physical(f[2]) {
+			continue
+		}
+		n := func(i int) uint64 { v, _ := strconv.ParseUint(f[i], 10, 64); return v }
+		res[f[2]] = diskStat{read: n(5) * 512, written: n(9) * 512, ops: n(3) + n(7), busyMS: n(12)}
+	}
+	return res
+}
+
+var isPhysical = map[string]bool{}
+
+func physical(dev string) bool {
+	yes, known := isPhysical[dev]
+	if !known {
+		_, err := os.Stat("/sys/block/" + dev + "/device")
+		yes = err == nil
+		isPhysical[dev] = yes
+	}
+	return yes
+}
+
+func (j *job) disk(now map[string]diskStat, ms uint64) {
+	var d diskStat
+	for name, n := range now {
+		o, ok := j.disks[name]
+		if !ok {
+			continue // just plugged in
+		}
+		d.read += sub(n.read, o.read)
+		d.written += sub(n.written, o.written)
+		d.ops += sub(n.ops, o.ops)
+		d.busyMS = max(d.busyMS, sub(n.busyMS, o.busyMS))
+	}
+	j.disks = now
+	if len(now) == 0 {
+		return
+	}
+	r := &j.rec.Disk
+	r.Read += d.read
+	r.Written += d.written
+	r.Ops += d.ops
+	r.Busy += float64(d.busyMS)
+	r.Samples = append(r.Samples, [4]uint64{ms, d.read, d.written, d.ops})
 }
 
 func machineMemory() (total, avail uint64) {
@@ -688,7 +749,7 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 }
 
 func stat(s bpfStat) model.Stat {
-	return model.Stat{CPU: s.Cpu, RunQ: s.Runq, IO: s.Io, Sleep: s.Sleep, RX: s.Rx, TX: s.Tx, RXLocal: s.RxLocal, TXLocal: s.TxLocal}
+	return model.Stat{CPU: s.Cpu, RunQ: s.Runq, IO: s.Io, Sleep: s.Sleep, RX: s.Rx, TX: s.Tx, RXLocal: s.RxLocal, TXLocal: s.TxLocal, DiskRead: s.DiskRead, DiskWritten: s.DiskWritten}
 }
 
 func sub(a, b uint64) uint64 {

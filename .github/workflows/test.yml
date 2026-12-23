@@ -72,6 +72,8 @@ jobs:
           curl -sfo /dev/null -H "X-Test: hunter2" "https://speed.cloudflare.com/__down?bytes=50000000"
       - name: Memory
         run: python3 -c 'import time; b = b"x" * (300 << 20); time.sleep(1)'
+      - name: Disk
+        run: dd if=/dev/zero of="$RUNNER_TEMP/w" bs=1M count=100 status=none
       - name: Docker build
         run: |
           printf 'FROM alpine\nRUN i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done\n' | docker build --no-cache -q -

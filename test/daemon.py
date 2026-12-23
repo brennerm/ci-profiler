@@ -52,7 +52,7 @@ def run(n, attempt="1"):
     started[n] = time.time()
     return subprocess.Popen([f"{tmp}/Runner.Worker", "-c", f"""
         GITHUB_ACTION=__run {HERE}/burn.sh job{n} 2
-        GITHUB_ACTION=__run_2 bash -c "curl -sfo /dev/null -H 'X: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={n}000000'; python3 -c 'b = b\\"x\\" * ({n} * 100 << 20); import time; time.sleep(0.5)'; true"
+        GITHUB_ACTION=__run_2 bash -c "curl -sfo /dev/null -H 'X: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={n}000000'; python3 -c 'b = b\\"x\\" * ({n} * 100 << 20); import time; time.sleep(0.5)'; dd if=/dev/zero of={tmp}/w{n} bs=1M count={n * 50} status=none; true"
         true"""], env=env)
 
 
@@ -81,6 +81,8 @@ for n in (1, 2):
     check(f"job {n}: download", n * 1e6 <= rx <= n * 1e6 * 1.03 + 20000, rx)
     mem = fetch["mem_peak"] / (1 << 20)
     check(f"job {n}: memory", n * 100 <= mem < n * 100 + 30 and rec["memory"]["peak"] > fetch["mem_peak"], f"{mem:.0f} MB")
+    written = fetch["stat"]["disk_written"] / (1 << 20)
+    check(f"job {n}: disk writes", n * 50 <= written < n * 50 + 3, f"{written:.1f} MB")
     check(f"job {n}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw)
 subprocess.run(["rm", "-rf", tmp])
 sys.exit(f"{len(failed)} failed" if failed else 0)
