@@ -1,6 +1,12 @@
 package collect
 
 import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +42,83 @@ func TestTicks(t *testing.T) {
 	for ts, want := range map[uint64]int{4e6: -1, 5e6: 0, 14.9e6: 0, 15e6: 1, 24e6: 1, 25.1e6: 2} {
 		if got := r.ticks(ts); got != want {
 			t.Errorf("%d: got %d, want %d", ts, got, want)
+		}
+	}
+}
+
+// decode must agree with encoding/binary, which has no use for the layout in memory.
+func TestDecode(t *testing.T) {
+	testDecode[bpfEvFork](t)
+	testDecode[bpfEvExec](t)
+	testDecode[bpfEvExit](t)
+	testDecode[bpfEvDns](t)
+	testDecode[bpfEvOom](t)
+	testDecode[bpfEvPull](t)
+	testDecode[bpfMem](t)
+	testDecode[bpfCpuCur](t)
+}
+
+func testDecode[T any](t *testing.T) {
+	var got, want T
+	b := make([]byte, binary.Size(want)+8) // records in the queue may be padded
+	for i := range b {
+		b[i] = byte(i*7 + 1)
+	}
+	if err := binary.Read(bytes.NewReader(b), binary.LittleEndian, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !decode(b, &got) || !reflect.DeepEqual(got, want) {
+		t.Errorf("%T: got %+v, want %+v", got, got, want)
+	}
+	if decode(b[:binary.Size(want)-1], &got) {
+		t.Errorf("%T: accepted a record that is too short", got)
+	}
+}
+
+func TestDiskStats(t *testing.T) {
+	const stats = `   7       0 loop0 11 0 28 0 0 0 0 0 0 1 0 0 0 0 0 0 0
+ 259       0 nvme0n1 100 5 2000 30 40 6 800 50 0 70 80 0 0 0 0 9 10
+ 259       1 nvme0n1p1 90 5 1900 30 40 6 800 50 0 70 80 0 0 0 0 0 0
+   8       0 sda 1 2 3
+`
+	got := diskStats([]byte(stats), func(dev string) bool { return dev == "nvme0n1" || dev == "sda" })
+	want := map[string]diskStat{"nvme0n1": {read: 2000 * 512, written: 800 * 512, ops: 140, busyMS: 70}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestMachineMemory(t *testing.T) {
+	total, avail := machineMemory([]byte("MemTotal:       65536 kB\nMemFree:         1024 kB\nMemAvailable:   32768 kB\nBuffers: 1 kB\n"))
+	if total != 64<<20 || avail != 32<<20 {
+		t.Errorf("got %d and %d", total, avail)
+	}
+	if total, avail = machineMemory([]byte("MemTotal: 65536 kB\n")); total != 0 || avail != 0 {
+		t.Errorf("without MemAvailable: got %d and %d", total, avail)
+	}
+}
+
+func TestProcFile(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "f")
+	p := procFile{name: name}
+	defer p.close()
+	if b := p.read(); b != nil {
+		t.Errorf("missing file: got %q", b)
+	}
+	// Its contents change in place, and may outgrow the buffer.
+	for _, want := range []string{"one", strings.Repeat("x", 8<<10), strings.Repeat("long", 10_000), "short"} {
+		if err := os.WriteFile(name, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(p.read()); got != want {
+			t.Errorf("got %d bytes, want %d", len(got), len(want))
+		}
+	}
+	real := procFile{name: "/proc/meminfo"}
+	defer real.close()
+	for range 2 {
+		if total, avail := machineMemory(real.read()); total == 0 || avail == 0 || avail > total {
+			t.Errorf("meminfo: got %d and %d", total, avail)
 		}
 	}
 }

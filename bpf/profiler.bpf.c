@@ -69,8 +69,9 @@ struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 256); __type(key, 
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, MAX_TAGS); __type(key, __u32); __type(value, struct stat); } tags SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct pkey); __type(value, struct stat); } procs SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct ckey); __type(value, struct conn); } conns SEC(".maps");
-/* Indexed by CPU, so the agent can add the time of whatever is running now. */
-struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(max_entries, MAX_CPUS); __type(key, __u32); __type(value, struct cpu_cur); } cpus SEC(".maps");
+/* Indexed by CPU, so the agent can add the time of whatever is running now. It
+ * maps this into its memory, to read it without system calls. */
+struct { __uint(type, BPF_MAP_TYPE_ARRAY); __uint(map_flags, BPF_F_MMAPABLE); __uint(max_entries, MAX_CPUS); __type(key, __u32); __type(value, struct cpu_cur); } cpus SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_TASK_STORAGE); __uint(map_flags, BPF_F_NO_PREALLOC); __type(key, int); __type(value, struct tinfo); } tasks SEC(".maps");
 
 __u32 next_tag = 1;
