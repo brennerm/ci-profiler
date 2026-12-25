@@ -195,7 +195,7 @@ Everything listens on localhost only. To open Grafana to your local network, wit
 
 ## Development
 
-Builds use your machine's Go, clang, LLVM, libbpf headers (`libbpf-dev`) and Node. `Dockerfile.dev` shows what to install. To build in a container instead, add `DOCKER=1`, for example `make build DOCKER=1`. CI and releases do that. The tests need Docker and a kernel with `/sys/kernel/btf/vmlinux`.
+Builds use your machine's Go, clang, LLVM, libbpf headers (`libbpf-dev`) and Node. `Dockerfile.dev` shows what to install. To build in a container instead, add `DOCKER=1`, for example `make build DOCKER=1`. The tests need Docker and a kernel with `/sys/kernel/btf/vmlinux`.
 
 ```sh
 make image      # container for the tests and DOCKER=1, once
