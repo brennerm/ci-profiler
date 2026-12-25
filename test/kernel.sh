@@ -16,6 +16,8 @@ ubuntu-26.04) url=$UBUNTU/resolute/release img=ubuntu-26.04-server-cloudimg-amd6
 esac
 VM=selfhosted/vm
 export VM_NAME=ci-profiler-kernel-$1 VM_PORT=$port CPUS=${CPUS:-4} MEMORY=${MEMORY:-3G}
+# As fast as a real disk. Otherwise it is the host's memory, which nothing has to wait for.
+export DISK_READ=500000000
 
 remove() {
 	docker rm -f "$VM_NAME" || true

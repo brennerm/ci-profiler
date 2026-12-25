@@ -1,6 +1,7 @@
 #!/bin/bash
 # create.sh IMAGE_DIRECTORY_URL IMAGE: boots the test VM, creating it if needed.
 # VM_NAME and VM_PORT (for SSH) make another VM next to it, which shares the image.
+# DISK_READ limits how fast its disk is, in bytes per second.
 # KUBE_PORT also makes its Kubernetes API reachable, only from this machine.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -30,6 +31,6 @@ U
 docker build -q -t ci-profiler-vm . >/dev/null
 docker network inspect "$NAME" >/dev/null 2>&1 || docker network create "$NAME" >/dev/null
 docker start "$NAME" 2>/dev/null || docker run -d --name "$NAME" --network "$NAME" --device /dev/kvm --cap-add NET_ADMIN \
-	-e CPUS -e MEMORY -e KUBE_PORT -v "$PWD/$STATE:/state" -p "127.0.0.1:${VM_PORT:-2222}:22" ${KUBE_PORT:+-p "127.0.0.1:$KUBE_PORT:6443"} ci-profiler-vm >/dev/null
+	-e CPUS -e MEMORY -e DISK_READ -e KUBE_PORT -v "$PWD/$STATE:/state" -p "127.0.0.1:${VM_PORT:-2222}:22" ${KUBE_PORT:+-p "127.0.0.1:$KUBE_PORT:6443"} ci-profiler-vm >/dev/null
 until ./ssh.sh true 2>/dev/null; do sleep 1; done
 echo "VM is up"
