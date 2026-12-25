@@ -1,11 +1,16 @@
 IMAGE := ci-profiler-dev
 CACHE := $(HOME)/.cache/ci-profiler
-DOCKER := docker run --rm -v $(CURDIR):/src -v $(CACHE):/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e npm_config_cache=/cache/npm
-RUN := $(DOCKER) -u $(shell id -u):$(shell id -g) -e HOME=/tmp $(IMAGE) sh -ec
+CONTAINER := docker run --rm -v $(CURDIR):/src -v $(CACHE):/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e npm_config_cache=/cache/npm
+# Builds use this machine's Go, clang, libbpf headers and Node. DOCKER=1 uses the image's instead, as CI and releases do.
+ifeq ($(DOCKER),1)
+RUN := $(CONTAINER) -u $(shell id -u):$(shell id -g) -e HOME=/tmp $(IMAGE) sh -ec
+else
+RUN := GOFLAGS=-buildvcs=false sh -ec
+endif
 # Docker's client, for tests that start containers.
 CLIENT := -v /var/run/docker.sock:/var/run/docker.sock -v $(shell command -v docker):/usr/bin/docker:ro -v /usr/libexec/docker:/usr/libexec/docker:ro
 # Real eBPF: root, and the host's processes and cgroups.
-ROOT := $(DOCKER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(CLIENT) $(IMAGE) sh -ec
+ROOT := $(CONTAINER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(CLIENT) $(IMAGE) sh -ec
 
 .PHONY: image generate check build action test overhead viz viz-load viz-stop vm vm-runner vm-watch vm-remove agent-image k3s k3s-test k3s-remove
 image:

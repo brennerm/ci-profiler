@@ -195,10 +195,11 @@ Everything listens on localhost only. To open Grafana to your local network, wit
 
 ## Development
 
-Everything runs in a container, so you only need Docker, `make` and a kernel with `/sys/kernel/btf/vmlinux`.
+Builds use your machine's Go, clang, LLVM, libbpf headers (`libbpf-dev`) and Node. `Dockerfile.dev` shows what to install. To build in a container instead, add `DOCKER=1`, for example `make build DOCKER=1`. CI and releases do that. The tests need Docker and a kernel with `/sys/kernel/btf/vmlinux`.
 
 ```sh
-make image      # toolchain, once
+make image      # container for the tests and DOCKER=1, once
+make build      # the agent, into bin/
 make test       # unit tests, then known workloads on your real kernel
 make overhead   # workloads with and without the agent
 make action     # bundles action/ into dist/, which is committed

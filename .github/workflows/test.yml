@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: make image
-      - run: make check build
+      - run: make check build DOCKER=1
       - uses: actions/upload-artifact@v7
         with: { name: agent, path: bin/ }
 
