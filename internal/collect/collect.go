@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -105,6 +106,12 @@ type recorder struct {
 	objs  bpfObjects
 	links []link.Link
 	mem   *link.Iter
+	cpus  *ebpf.Memory // the map of the same name
+
+	meminfo, diskstats procFile
+	// Room for the whole map of tags, so that one system call reads it.
+	tagIDs   []uint32
+	tagStats []bpfStat
 
 	mu     sync.Mutex
 	only   *job            // when recording a single job from inside
@@ -165,11 +172,11 @@ func Daemon(ctx context.Context, slice time.Duration, ready func() error, done f
 }
 
 func newRecorder(slice time.Duration) *recorder {
-	return &recorder{slice: slice, jobs: map[uint32]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
+	return &recorder{slice: slice, meminfo: procFile{name: "/proc/meminfo"}, diskstats: procFile{name: "/proc/diskstats"}, jobs: map[uint32]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
 }
 
 func (r *recorder) newJob(worker uint32, t0 uint64) *job {
-	j := &job{worker: worker, t0: t0, disks: diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}, open: map[uint64]*pull{}}
+	j := &job{worker: worker, t0: t0, disks: r.diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}, open: map[uint64]*pull{}}
 	started := time.Now().Add(-time.Duration(mono() - t0)).UTC()
 	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(r.slice.Milliseconds())}
 	var u unix.Utsname
@@ -262,6 +269,11 @@ func (r *recorder) load(daemon bool) error {
 		}
 		return fmt.Errorf("load: %w", err)
 	}
+	if r.cpus, err = r.objs.Cpus.Memory(); err != nil {
+		return fmt.Errorf("map the CPUs: %w", err)
+	}
+	r.tagIDs = make([]uint32, r.objs.Tags.MaxEntries())
+	r.tagStats = make([]bpfStat, len(r.tagIDs))
 	return r.objs.Tags.Put(uint32(0), bpfStat{})
 }
 
@@ -312,6 +324,8 @@ func (r *recorder) close() {
 		r.mem.Close()
 	}
 	r.objs.Close()
+	r.meminfo.close()
+	r.diskstats.close()
 }
 
 func (r *job) ms(ts uint64) float64 {
@@ -469,8 +483,11 @@ func (j *job) oomKill(pid uint32, ts uint64) {
 	j.rec.OOMKills = append(j.rec.OOMKills, k)
 }
 
-func decode(b []byte, v any) bool {
-	return binary.Read(bytes.NewReader(b), binary.LittleEndian, v) == nil
+// decode copies what the kernel wrote into the struct generated for it, which
+// has the same layout. encoding/binary would look at each field every time.
+func decode[T any](b []byte, v *T) bool {
+	to := unsafe.Slice((*byte)(unsafe.Pointer(v)), unsafe.Sizeof(*v))
+	return copy(to, b) == len(to)
 }
 
 // proc returns the index of a process, adding it if it is new.
@@ -570,18 +587,16 @@ func (r *recorder) ticks(ts uint64) int {
 }
 
 func (r *recorder) sample() {
+	if r.only == nil && len(r.jobs) == 0 {
+		return // waiting for a job
+	}
 	// These can take a moment, so read the clock after them, right before the counters.
 	mem := r.memory(mono())
-	total, avail := machineMemory()
-	disks := diskStats()
+	total, avail := machineMemory(r.meminfo.read())
+	disks := r.diskStats()
 	now := mono()
-	running := map[uint32]uint64{}
-	for cpu := range uint32(runtime.NumCPU()) {
-		var c bpfCpuCur
-		if r.objs.Cpus.Lookup(cpu, &c) == nil && c.Pid != 0 && c.Ts < now {
-			running[c.Tag] += now - c.Ts
-		}
-	}
+	running := r.running(now)
+	tags := r.tags()
 	sampleJob := func(j *job) {
 		j.disk(disks, uint64(j.ms(now)))
 		if total > 0 {
@@ -590,8 +605,8 @@ func (r *recorder) sample() {
 			m.Samples = append(m.Samples, [2]uint64{uint64(j.ms(now)), total - avail})
 		}
 		for _, t := range j.tags {
-			var s bpfStat
-			if r.objs.Tags.Lookup(uint32(t.ID), &s) != nil {
+			s, ok := tags[uint32(t.ID)]
+			if !ok {
 				continue
 			}
 			s.Cpu += running[uint32(t.ID)]
@@ -611,6 +626,34 @@ func (r *recorder) sample() {
 	for _, j := range r.jobs {
 		sampleJob(j)
 	}
+}
+
+// running returns for how long the current threads of each tag have been on a
+// CPU. The kernel only adds that to the tag when they leave it.
+func (r *recorder) running(now uint64) map[uint32]uint64 {
+	res := map[uint32]uint64{}
+	var b [unsafe.Sizeof(bpfCpuCur{})]byte
+	for cpu := range runtime.NumCPU() {
+		var c bpfCpuCur
+		if _, err := r.cpus.ReadAt(b[:], int64(cpu*len(b))); err == nil && decode(b[:], &c) && c.Pid != 0 && c.Ts < now {
+			res[c.Tag] += now - c.Ts
+		}
+	}
+	return res
+}
+
+// tags reads the counters of all tags at once.
+func (r *recorder) tags() map[uint32]bpfStat {
+	var all ebpf.MapBatchCursor
+	n, err := r.objs.Tags.BatchLookup(&all, r.tagIDs, r.tagStats, nil)
+	if err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) { // which means that there are no more
+		return nil
+	}
+	res := make(map[uint32]bpfStat, n)
+	for i, id := range r.tagIDs[:n] {
+		res[id] = r.tagStats[i]
+	}
+	return res
 }
 
 var pageSize = uint64(os.Getpagesize())
@@ -662,23 +705,65 @@ func (r *recorder) memory(now uint64) map[uint32]uint64 {
 	return use
 }
 
+// procFile is a file in /proc that stays open, because it is read for every
+// sample. Reading it from the start again gives new contents.
+type procFile struct {
+	name string
+	f    *os.File
+	buf  []byte
+}
+
+// read returns the contents, or nothing if that fails. They are valid until the next call.
+func (p *procFile) read() []byte {
+	if p.f == nil {
+		f, err := os.Open(p.name)
+		if err != nil {
+			return nil
+		}
+		p.f, p.buf = f, make([]byte, 8<<10)
+	}
+	for {
+		n, err := p.f.ReadAt(p.buf, 0)
+		if err == io.EOF {
+			return p.buf[:n]
+		} else if err != nil {
+			return nil
+		}
+		p.buf = make([]byte, 2*len(p.buf)) // there may be more
+	}
+}
+
+func (p *procFile) close() {
+	if p.f != nil {
+		p.f.Close()
+		p.f = nil
+	}
+}
+
 type diskStat struct{ read, written, ops, busyMS uint64 }
+
+func (r *recorder) diskStats() map[string]diskStat {
+	return diskStats(r.diskstats.read(), physical)
+}
 
 // diskStats reads the counters of physical disks. Partitions, loop devices and
 // the like would count the same data again.
-func diskStats() map[string]diskStat {
+func diskStats(b []byte, physical func(dev string) bool) map[string]diskStat {
 	res := map[string]diskStat{}
-	b, _ := os.ReadFile("/proc/diskstats")
-	for l := range strings.Lines(string(b)) {
-		f := strings.Fields(l)
-		if len(f) < 13 {
+	for l := range bytes.Lines(b) {
+		var f [13][]byte
+		n := 0
+		for w := range bytes.FieldsSeq(l) {
+			f[n] = w
+			if n++; n == len(f) || n == 3 && !physical(string(w)) {
+				break
+			}
+		}
+		if n < len(f) {
 			continue
 		}
-		if !physical(f[2]) {
-			continue
-		}
-		n := func(i int) uint64 { v, _ := strconv.ParseUint(f[i], 10, 64); return v }
-		res[f[2]] = diskStat{read: n(5) * 512, written: n(9) * 512, ops: n(3) + n(7), busyMS: n(12)}
+		v := func(i int) uint64 { v, _ := strconv.ParseUint(string(f[i]), 10, 64); return v }
+		res[string(f[2])] = diskStat{read: v(5) * 512, written: v(9) * 512, ops: v(3) + v(7), busyMS: v(12)}
 	}
 	return res
 }
@@ -719,15 +804,21 @@ func (j *job) disk(now map[string]diskStat, ms uint64) {
 	r.Samples = append(r.Samples, [4]uint64{ms, d.read, d.written, d.ops})
 }
 
-func machineMemory() (total, avail uint64) {
-	b, _ := os.ReadFile("/proc/meminfo")
-	for l := range strings.Lines(string(b)) {
-		var kb uint64
-		if n, _ := fmt.Sscanf(l, "MemTotal: %d", &kb); n == 1 {
-			total = kb << 10
-		} else if n, _ := fmt.Sscanf(l, "MemAvailable: %d", &kb); n == 1 {
+// machineMemory reads /proc/meminfo, which starts with these.
+func machineMemory(b []byte) (total, avail uint64) {
+	for l := range bytes.Lines(b) {
+		name, rest, _ := bytes.Cut(l, []byte(":"))
+		if string(name) != "MemTotal" && string(name) != "MemAvailable" {
+			continue
+		}
+		kb, err := strconv.ParseUint(string(bytes.TrimSpace(bytes.TrimSuffix(bytes.TrimSpace(rest), []byte("kB")))), 10, 64)
+		if err != nil {
+			return 0, 0
+		}
+		if string(name) == "MemAvailable" {
 			return total, kb << 10
 		}
+		total = kb << 10
 	}
 	return 0, 0
 }
