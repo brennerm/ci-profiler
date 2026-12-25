@@ -25,21 +25,23 @@ jobs:
 
   integration:
     needs: build
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    env:
+      AGENT: bin/agent-linux-${{ endsWith(matrix.os, '-arm') && 'arm64' || 'amd64' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with: { name: agent, path: bin }
       - run: chmod +x bin/*
-      - run: sudo env "PATH=$PATH" python3 test/integration.py bin/agent-linux-amd64
+      - run: sudo env "PATH=$PATH" python3 test/integration.py "$AGENT"
       - if: ${{ !cancelled() }}
-        run: sudo python3 test/daemon.py bin/agent-linux-amd64
+        run: sudo python3 test/daemon.py "$AGENT"
       - if: ${{ !cancelled() }}
-        run: sudo python3 test/containers.py bin/agent-linux-amd64
+        run: sudo python3 test/containers.py "$AGENT"
       - if: ${{ !cancelled() }}
-        run: sudo python3 test/pulls.py bin/agent-linux-amd64
+        run: sudo python3 test/pulls.py "$AGENT"
 
   # Kernels that self-hosted runners and Kubernetes nodes have, each in a VM. Slow, so not for pull requests.
   kernels:
@@ -57,15 +59,17 @@ jobs:
 
   overhead:
     needs: build
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    env:
+      AGENT: bin/agent-linux-${{ endsWith(matrix.os, '-arm') && 'arm64' || 'amd64' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with: { name: agent, path: bin }
       - run: chmod +x bin/*
-      - run: sudo python3 test/overhead.py bin/agent-linux-amd64 | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: sudo python3 test/overhead.py "$AGENT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   profile:
     needs: build

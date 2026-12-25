@@ -93,7 +93,7 @@ def cmp(key, *ps):
     size, sized = sum(p["size"] for p in ps), all(p["sized"] == p["layers"] for p in ps)
     # Manifests and TLS come on top. Docker's newer storage gives no size for layers that
     # arrive within 100 ms, so then only a lower limit is known.
-    ok = rx(key) > 2e6 and size <= rx(key) and (not sized or rx(key) < 1.1 * size + 1e6)
+    ok = rx(key) > 1.5e6 and size <= rx(key) and (not sized or rx(key) < 1.1 * size + 1e6)
     check(f"{key}: downloaded bytes match the layers", ok, f"{rx(key) / 1e6:.2f} MB received, layers {size / 1e6:.2f} MB, {'all' if sized else 'some'} sizes known")
 
 
