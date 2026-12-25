@@ -6,13 +6,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 NAME=${VM_NAME:-ci-profiler-vm} STATE=.state/${VM_NAME:-}
 mkdir -p "$STATE"
-if [ ! -f .state/base.img ]; then
-	curl -fLo .state/download "$1/$2"
-	sum=$(curl -sf "$1/SHA256SUMS" | awk -v f="*$2" '$2 == f {print $1}')
-	echo "$sum  .state/download" | sha256sum -c -
-	mv .state/download .state/base.img
+if [ ! -f "$STATE/base.img" ]; then
+	if [ ! -f ".state/$2" ]; then
+		curl -fLo ".state/$2.part" "$1/$2"
+		# Ubuntu publishes SHA-256, Debian only SHA-512.
+		bits=256
+		sums=$(curl -sfL "$1/SHA256SUMS") || { bits=512; sums=$(curl -sfL "$1/SHA512SUMS"); }
+		sum=$(awk -v f="$2" '$2 == f || $2 == "*" f {print $1}' <<<"$sums")
+		echo "$sum  .state/$2.part" | sha${bits}sum -c -
+		mv ".state/$2.part" ".state/$2"
+	fi
+	ln ".state/$2" "$STATE/base.img"
 fi
-[ -f "$STATE/base.img" ] || ln .state/base.img "$STATE/base.img"
 [ -f "$STATE/key" ] || ssh-keygen -q -t ed25519 -N '' -C "$NAME" -f "$STATE/key"
 cat >"$STATE/user-data" <<U
 #cloud-config

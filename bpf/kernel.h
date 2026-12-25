@@ -19,6 +19,9 @@ struct mm_struct {
 	unsigned long hiwater_rss;
 	struct percpu_counter rss_stat[NR_MM_COUNTERS]; /* another type before Linux 6.2 */
 } CORE;
+/* Before Linux 6.2. Threads add what they changed every 64 page faults. */
+struct mm_rss_stat { struct { long counter; } count[NR_MM_COUNTERS]; } CORE;
+struct mm_struct___old { struct mm_rss_stat rss_stat; } CORE;
 struct ns_common { unsigned int inum; } CORE;
 struct mnt_namespace { struct ns_common ns; } CORE;
 struct nsproxy { struct mnt_namespace *mnt_ns; } CORE;
@@ -27,6 +30,7 @@ struct task_struct {
 	int pid, tgid;
 	char comm[16];
 	unsigned int flags;
+	unsigned int __state;
 	int exit_code;
 	unsigned in_iowait : 1;
 	__u64 start_boottime;
@@ -56,6 +60,7 @@ struct socket { struct sock *sk; } CORE;
 
 enum iter_type { ITER_UBUF, ITER_IOVEC };
 struct iovec { void *iov_base; } CORE;
+struct iov_iter___old { const struct iovec *iov; } CORE; /* before Linux 6.4 */
 struct iov_iter { __u8 iter_type; const struct iovec *__iov; void *ubuf; } CORE;
 struct msghdr { struct iov_iter msg_iter; } CORE;
 
