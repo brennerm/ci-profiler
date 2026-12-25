@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
@@ -253,6 +254,9 @@ func (r *recorder) load(daemon bool) error {
 		return err
 	}
 	if err := spec.Variables[bpfVarDaemonMode].Set(daemon); err != nil {
+		return err
+	}
+	if err := spec.Variables[bpfVarHasPrevState].Set(hasPrevState()); err != nil {
 		return err
 	}
 	if err := spec.LoadAndAssign(&r.objs, nil); err != nil {
@@ -908,4 +912,22 @@ func procInfo(pid int) (comm string, ppid int) {
 		ppid, _ = strconv.Atoi(f[1])
 	}
 	return s[open+1 : end], ppid
+}
+
+// hasPrevState says whether sched_switch passes the previous state, as it does since Linux 5.18 or so.
+func hasPrevState() bool {
+	k, err := btf.LoadKernelSpec()
+	if err != nil {
+		return true
+	}
+	var t *btf.Typedef
+	if k.TypeByName("btf_trace_sched_switch", &t) != nil {
+		return true
+	}
+	p, ok := t.Type.(*btf.Pointer)
+	if !ok {
+		return true
+	}
+	f, ok := p.Target.(*btf.FuncProto)
+	return !ok || len(f.Params) > 4
 }

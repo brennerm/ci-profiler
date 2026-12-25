@@ -218,11 +218,13 @@ const (
 	bpfVarU6           = "_u6"
 	bpfVarU7           = "_u7"
 	bpfVarDaemonMode   = "daemon_mode"
+	bpfVarHasPrevState = "has_prev_state"
 	bpfVarLostConns    = "lost_conns"
 	bpfVarLostEvents   = "lost_events"
 	bpfVarLostProcs    = "lost_procs"
 	bpfVarLostTags     = "lost_tags"
 	bpfVarNextTag      = "next_tag"
+	bpfVarNoneFound    = "none_found"
 	bpfVarSharedBuilds = "shared_builds"
 	bpfVarSharedBytes  = "shared_bytes"
 )
@@ -313,11 +315,13 @@ type bpfVariableSpecs struct {
 	U6           *ebpf.VariableSpec `ebpf:"_u6"`
 	U7           *ebpf.VariableSpec `ebpf:"_u7"`
 	DaemonMode   *ebpf.VariableSpec `ebpf:"daemon_mode"`
+	HasPrevState *ebpf.VariableSpec `ebpf:"has_prev_state"`
 	LostConns    *ebpf.VariableSpec `ebpf:"lost_conns"`
 	LostEvents   *ebpf.VariableSpec `ebpf:"lost_events"`
 	LostProcs    *ebpf.VariableSpec `ebpf:"lost_procs"`
 	LostTags     *ebpf.VariableSpec `ebpf:"lost_tags"`
 	NextTag      *ebpf.VariableSpec `ebpf:"next_tag"`
+	NoneFound    *ebpf.VariableSpec `ebpf:"none_found"`
 	SharedBuilds *ebpf.VariableSpec `ebpf:"shared_builds"`
 	SharedBytes  *ebpf.VariableSpec `ebpf:"shared_bytes"`
 }
@@ -383,11 +387,13 @@ type bpfVariables struct {
 	U6           *ebpf.Variable `ebpf:"_u6"`
 	U7           *ebpf.Variable `ebpf:"_u7"`
 	DaemonMode   *ebpf.Variable `ebpf:"daemon_mode"`
+	HasPrevState *ebpf.Variable `ebpf:"has_prev_state"`
 	LostConns    *ebpf.Variable `ebpf:"lost_conns"`
 	LostEvents   *ebpf.Variable `ebpf:"lost_events"`
 	LostProcs    *ebpf.Variable `ebpf:"lost_procs"`
 	LostTags     *ebpf.Variable `ebpf:"lost_tags"`
 	NextTag      *ebpf.Variable `ebpf:"next_tag"`
+	NoneFound    *ebpf.Variable `ebpf:"none_found"`
 	SharedBuilds *ebpf.Variable `ebpf:"shared_builds"`
 	SharedBytes  *ebpf.Variable `ebpf:"shared_bytes"`
 }

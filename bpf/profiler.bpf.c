@@ -20,6 +20,8 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
  * reported as tag 0. true: workers are found as they start, and only their
  * children are reported, because the machine may do unrelated things. */
 volatile const bool daemon_mode;
+/* Whether sched_switch passes the state, as it does since Linux 5.18 or so. */
+volatile const bool has_prev_state = true;
 
 struct stat {
 	__u64 cpu, runq, io, sleep; /* ns, summed over threads */
@@ -136,8 +138,9 @@ static __always_inline void wait_done(struct task_struct *t, struct tinfo *ti, _
 }
 
 SEC("tp_btf/sched_switch")
-int BPF_PROG(on_switch, bool preempt, struct task_struct *prev, struct task_struct *next, unsigned int prev_state)
+int BPF_PROG(on_switch, bool preempt, struct task_struct *prev, struct task_struct *next)
 {
+	unsigned int prev_state = has_prev_state ? (unsigned int)ctx[3] : BPF_CORE_READ(prev, __state);
 	__u64 now = bpf_ktime_get_ns();
 	__u32 cpu = bpf_get_smp_processor_id();
 	struct cpu_cur *c = bpf_map_lookup_elem(&cpus, &cpu);
@@ -242,6 +245,10 @@ static __always_inline bool is_hex(const char *s)
 
 #define COMM_IS(comm, name) (!__builtin_memcmp(comm, name, sizeof(name)))
 
+/* Always 0. Before Linux 6.8 or so, the verifier checks a callback as if it ran
+ * once, and removes what only happens the second time. So don't let it know
+ * that nothing is found yet. */
+volatile int none_found;
 struct sole { __u32 server; int found; bool shared, clients, only_builds; struct owner o; };
 static long find_build(void *map, __u64 *key, struct build *b, struct sole *s)
 {
@@ -287,7 +294,7 @@ static __always_inline bool find_owner(struct task_struct *p, struct owner *o)
 	char parent[16], comm[16];
 	BPF_CORE_READ_STR_INTO(&parent, p, real_parent, group_leader, comm);
 	BPF_CORE_READ_STR_INTO(&comm, p, comm);
-	struct sole s = { .only_builds = true };
+	struct sole s = { .only_builds = true, .found = none_found };
 	if (COMM_IS(parent, "buildkitd") && COMM_IS(comm, "buildkit-runc"))
 		s.server = mnt_ns(p);
 	else if (!COMM_IS(parent, "dockerd") || !COMM_IS(comm, "runc"))
@@ -453,26 +460,21 @@ int BPF_PROG(on_exit, struct task_struct *p)
 	return 0;
 }
 
-static __always_inline __u64 pages(struct mm_struct *mm, int kind)
-{
-	__s64 n = 0;
-	if (!bpf_core_field_exists(mm->rss_stat[0].count))
-		return 0;
-	/* Close enough: the kernel adds each CPU's share only once it is a few dozen pages. */
-	if (kind == MM_FILEPAGES)
-		n = BPF_CORE_READ(mm, rss_stat[MM_FILEPAGES].count);
-	else if (kind == MM_ANONPAGES)
-		n = BPF_CORE_READ(mm, rss_stat[MM_ANONPAGES].count);
-	else
-		n = BPF_CORE_READ(mm, rss_stat[MM_SHMEMPAGES].count);
-	return n > 0 ? n : 0;
-}
+/* Close enough: the kernel adds each CPU's or thread's share only once it is a few dozen pages. */
+#define PAGES(mm, kind) ({ \
+	__s64 n_ = 0; \
+	struct mm_struct___old *old_ = (void *)(mm); \
+	if (bpf_core_field_exists((mm)->rss_stat[0].count)) \
+		n_ = BPF_CORE_READ(mm, rss_stat[kind].count); \
+	else if (bpf_core_field_exists(old_->rss_stat.count)) \
+		n_ = BPF_CORE_READ(old_, rss_stat.count[kind].counter); \
+	n_ > 0 ? (__u64)n_ : 0; })
 
 /* Memory a process needs for itself: not files, which the kernel can drop and
  * which processes share. */
 static __always_inline __u64 own_pages(struct mm_struct *mm)
 {
-	return pages(mm, MM_ANONPAGES) + pages(mm, MM_SHMEMPAGES);
+	return PAGES(mm, MM_ANONPAGES) + PAGES(mm, MM_SHMEMPAGES);
 }
 
 /* The last place in an exit where the process still has its memory. */
@@ -487,8 +489,8 @@ int BPF_PROG(on_exit_mem, struct task_struct *t, int group_dead)
 	if (!s || !mm)
 		return 0;
 	/* The kernel's peak includes files, so take off what it has of those now. */
-	__u64 own = own_pages(mm), high = BPF_CORE_READ(mm, hiwater_rss), file = pages(mm, MM_FILEPAGES);
-	if (bpf_core_field_exists(mm->rss_stat[0].count) && high > file && high - file > own)
+	__u64 own = own_pages(mm), high = BPF_CORE_READ(mm, hiwater_rss), file = PAGES(mm, MM_FILEPAGES);
+	if (high > file && high - file > own)
 		own = high - file;
 	s->peak = own;
 	return 0;
@@ -561,6 +563,8 @@ static __always_inline int sent_data(struct msghdr *msg, void *buf, __u32 len)
 		from = BPF_CORE_READ(it, ubuf);
 	else if (bpf_core_field_exists(it->__iov) && type == bpf_core_enum_value(enum iter_type, ITER_IOVEC))
 		from = BPF_CORE_READ(it, __iov, iov_base);
+	else if (bpf_core_field_exists(((struct iov_iter___old *)it)->iov) && type == bpf_core_enum_value(enum iter_type, ITER_IOVEC))
+		from = BPF_CORE_READ((struct iov_iter___old *)it, iov, iov_base);
 	return from ? bpf_probe_read_user(buf, len, from) : -1;
 }
 
@@ -726,7 +730,7 @@ static __always_inline __u32 download_for(struct task_struct *t, __u64 bytes, st
 {
 	char comm[16];
 	BPF_CORE_READ_STR_INTO(&comm, t, group_leader, comm);
-	struct sole s = {};
+	struct sole s = { .found = none_found };
 	if (COMM_IS(comm, "buildkitd")) {
 		s.server = mnt_ns(t);
 		k->via = VIA_BUILDKITD;
@@ -850,9 +854,11 @@ int on_ingress(struct __sk_buff *skb)
 	__builtin_memset(&e->h, 0, sizeof(e->h));
 	e->h.type = EV_DNS;
 	e->h.ts = bpf_ktime_get_ns();
-	barrier_var(len); /* keep the bounds check below for the verifier */
+	/* It is in these bounds already, but verifiers before Linux 6.8 or so can't tell. */
+	barrier_var(len);
+	len = ((len - 1) & (DNS_LEN - 1)) + 1;
 	e->len = len;
-	if (len < 1 || len > DNS_LEN || bpf_skb_load_bytes(skb, off, e->data, len)) {
+	if (bpf_skb_load_bytes(skb, off, e->data, len)) {
 		bpf_ringbuf_discard(e, 0);
 		return 1;
 	}
