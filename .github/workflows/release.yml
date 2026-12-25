@@ -14,14 +14,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
-      - run: make image
-      - run: make check build DOCKER=1
+      # No cache, so that nothing from an earlier run ends up in a release.
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.26", check-latest: true, cache: false }
+      - name: Install clang and libbpf's headers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-19 llvm-19 libbpf-dev
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - run: make check build
       - name: Pin the agents' checksums
         run: |
           sum() { sha256sum "bin/agent-linux-$1" | cut -d' ' -f1; }
           jq -n --arg v "$VERSION" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
             '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
-          make action DOCKER=1
+          make action
       - name: Tag and publish
         run: |
           git config user.name "github-actions[bot]"

@@ -1,7 +1,7 @@
 IMAGE := ci-profiler-dev
 CACHE := $(HOME)/.cache/ci-profiler
 CONTAINER := docker run --rm -v $(CURDIR):/src -v $(CACHE):/cache -e GOPATH=/cache/gopath -e GOCACHE=/cache/build -e npm_config_cache=/cache/npm
-# Builds use this machine's Go, clang, libbpf headers and Node. DOCKER=1 uses the image's instead, as CI and releases do.
+# Builds use this machine's Go, clang, libbpf headers and Node. DOCKER=1 uses the image's instead.
 ifeq ($(DOCKER),1)
 RUN := $(CONTAINER) -u $(shell id -u):$(shell id -g) -e HOME=/tmp $(IMAGE) sh -ec
 else
