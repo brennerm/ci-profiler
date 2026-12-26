@@ -161,7 +161,8 @@ kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the to
 - Commands of image builds are left out if several steps or jobs build with the same builder at the same time, because nobody can tell them apart from outside. The report says so.
 - Images built with `DOCKER_BUILDKIT=0`, and containers started through a Docker API over TCP, aren't matched.
 - Memory per step is what its processes hold themselves, without files. Pages that forked processes share count more than once. If the whole VM runs out of memory and dies, there is no report.
-- Memory per step and command needs Linux 6.2 or newer. On older kernels, only the machine's memory is shown.
+- Tested on Linux 5.15 and newer on x86-64. Older kernels probably don't work.
+- ARM64 is built, but not tested. It needs about Linux 6.4, where ARM64 kernels gained a feature that the agent uses.
 - Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.
 - Downloads cover TCP only, not HTTP/3.
 - "Busy", "Network" and so on are estimates: each sample of a step gets one label.
