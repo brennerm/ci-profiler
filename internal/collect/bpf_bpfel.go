@@ -221,7 +221,6 @@ const (
 	bpfVarU6           = "_u6"
 	bpfVarU7           = "_u7"
 	bpfVarDaemonMode   = "daemon_mode"
-	bpfVarHasNonblock  = "has_nonblock"
 	bpfVarHasPrevState = "has_prev_state"
 	bpfVarInContainer  = "in_container"
 	bpfVarLostConns    = "lost_conns"
@@ -230,6 +229,7 @@ const (
 	bpfVarLostTags     = "lost_tags"
 	bpfVarNextTag      = "next_tag"
 	bpfVarNoneFound    = "none_found"
+	bpfVarRecvArgs     = "recv_args"
 	bpfVarSharedBuilds = "shared_builds"
 	bpfVarSharedBytes  = "shared_bytes"
 )
@@ -321,7 +321,6 @@ type bpfVariableSpecs struct {
 	U6           *ebpf.VariableSpec `ebpf:"_u6"`
 	U7           *ebpf.VariableSpec `ebpf:"_u7"`
 	DaemonMode   *ebpf.VariableSpec `ebpf:"daemon_mode"`
-	HasNonblock  *ebpf.VariableSpec `ebpf:"has_nonblock"`
 	HasPrevState *ebpf.VariableSpec `ebpf:"has_prev_state"`
 	InContainer  *ebpf.VariableSpec `ebpf:"in_container"`
 	LostConns    *ebpf.VariableSpec `ebpf:"lost_conns"`
@@ -330,6 +329,7 @@ type bpfVariableSpecs struct {
 	LostTags     *ebpf.VariableSpec `ebpf:"lost_tags"`
 	NextTag      *ebpf.VariableSpec `ebpf:"next_tag"`
 	NoneFound    *ebpf.VariableSpec `ebpf:"none_found"`
+	RecvArgs     *ebpf.VariableSpec `ebpf:"recv_args"`
 	SharedBuilds *ebpf.VariableSpec `ebpf:"shared_builds"`
 	SharedBytes  *ebpf.VariableSpec `ebpf:"shared_bytes"`
 }
@@ -395,7 +395,6 @@ type bpfVariables struct {
 	U6           *ebpf.Variable `ebpf:"_u6"`
 	U7           *ebpf.Variable `ebpf:"_u7"`
 	DaemonMode   *ebpf.Variable `ebpf:"daemon_mode"`
-	HasNonblock  *ebpf.Variable `ebpf:"has_nonblock"`
 	HasPrevState *ebpf.Variable `ebpf:"has_prev_state"`
 	InContainer  *ebpf.Variable `ebpf:"in_container"`
 	LostConns    *ebpf.Variable `ebpf:"lost_conns"`
@@ -404,6 +403,7 @@ type bpfVariables struct {
 	LostTags     *ebpf.Variable `ebpf:"lost_tags"`
 	NextTag      *ebpf.Variable `ebpf:"next_tag"`
 	NoneFound    *ebpf.Variable `ebpf:"none_found"`
+	RecvArgs     *ebpf.Variable `ebpf:"recv_args"`
 	SharedBuilds *ebpf.Variable `ebpf:"shared_builds"`
 	SharedBytes  *ebpf.Variable `ebpf:"shared_bytes"`
 }

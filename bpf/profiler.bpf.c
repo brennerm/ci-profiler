@@ -24,8 +24,9 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 volatile const bool daemon_mode;
 /* Whether sched_switch passes the state, as it does since Linux 5.18 or so. */
 volatile const bool has_prev_state = true;
-/* Whether tcp_recvmsg has an argument nonblock before the flags, as it did until Linux 5.18. */
-volatile const bool has_nonblock;
+/* How many arguments tcp_recvmsg has. The oldest kernels have 6, with nonblock before
+ * the flags. Then nonblock went, and later addr_len, the last one. */
+volatile const __u32 recv_args = 5;
 /* The agent is in a container and doesn't share the machine's process IDs. */
 volatile const bool in_container;
 
@@ -891,15 +892,21 @@ SEC("fexit/tcp_recvmsg")
 int on_tcp_recv(unsigned long long *ctx)
 {
 	int flags, ret;
-	if (has_nonblock) {
+	/* The result comes after the arguments. The barriers stop the compiler from merging
+	 * the reads into one whose place it computes, which verifiers refuse. */
+	if (recv_args == 6) {
 		flags = ctx[4];
 		ret = ctx[6];
-		/* Or the compiler merges both reads into one whose place it computes, which verifiers refuse. */
+		barrier_var(flags);
+		barrier_var(ret);
+	} else if (recv_args == 5) {
+		flags = ctx[3];
+		ret = ctx[5];
 		barrier_var(flags);
 		barrier_var(ret);
 	} else {
 		flags = ctx[3];
-		ret = ctx[5];
+		ret = ctx[4];
 	}
 	if (ret > 0 && !(flags & (MSG_PEEK | MSG_ERRQUEUE)))
 		count_tcp((struct sock *)ctx[0], ret, true);
