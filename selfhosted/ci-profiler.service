@@ -4,6 +4,8 @@ After=network-online.target
 
 [Service]
 # For private repositories add: -token-file /etc/ci-profiler/token
+# To send reports to OpenTelemetry, set OTEL_EXPORTER_OTLP_ENDPOINT in this file.
+EnvironmentFile=-/etc/ci-profiler/env
 ExecStart=/usr/local/bin/ci-profiler daemon -out /var/lib/ci-profiler
 StateDirectory=ci-profiler
 Restart=on-failure

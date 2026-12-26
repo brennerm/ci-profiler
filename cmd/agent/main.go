@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -13,19 +14,22 @@ import (
 
 	"github.com/brennerm/ci-profiler/internal/collect"
 	"github.com/brennerm/ci-profiler/internal/model"
+	"github.com/brennerm/ci-profiler/internal/otlp"
 	"github.com/brennerm/ci-profiler/internal/report"
 	"github.com/brennerm/ci-profiler/internal/steps"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fail(fmt.Errorf("usage: agent record|report|daemon [flags]"))
+		fail(fmt.Errorf("usage: agent record|report|export|daemon [flags]"))
 	}
 	switch os.Args[1] {
 	case "record":
 		fail(record(os.Args[2:]))
 	case "report":
 		fail(makeReport(os.Args[2:]))
+	case "export":
+		fail(export(os.Args[2:]))
 	case "daemon":
 		fail(daemon(os.Args[2:]))
 	default:
@@ -77,6 +81,38 @@ func record(args []string) error {
 		return err
 	}
 	return writeFile(*out, b)
+}
+
+// exportTimeout covers all requests for one job, with retries.
+const exportTimeout = time.Minute
+
+// export sends a finished report to OpenTelemetry backends.
+func export(args []string) error {
+	fs := flag.NewFlagSet("export", flag.ExitOnError)
+	in := fs.String("in", "report.json", "report to send")
+	_ = fs.Parse(args)
+
+	exporter, err := otlp.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if exporter == nil {
+		return errors.New("OTEL_EXPORTER_OTLP_ENDPOINT isn't set")
+	}
+	b, err := os.ReadFile(*in)
+	if err != nil {
+		return err
+	}
+	var rep report.Report
+	if err := json.Unmarshal(b, &rep); err != nil {
+		return err
+	}
+	if rep.Recording == nil {
+		return fmt.Errorf("%s isn't a report", *in)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), exportTimeout)
+	defer cancel()
+	return exporter.Export(ctx, &rep)
 }
 
 // writeFile writes to a new file and renames it, so a reader never sees half.
