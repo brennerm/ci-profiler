@@ -590,6 +590,15 @@ func (r *recorder) ticks(ts uint64) int {
 	return int(math.Floor(float64(int64(ts-r.begin)) / float64(r.slice)))
 }
 
+// offset returns how many milliseconds after ts the timer fired next.
+func (r *recorder) offset(ts uint64) float64 {
+	ns := int64(r.begin-ts) % int64(r.slice)
+	if ns < 0 {
+		ns += int64(r.slice)
+	}
+	return float64(ns) / 1e6
+}
+
 func (r *recorder) sample() {
 	if r.only == nil && len(r.jobs) == 0 {
 		return // waiting for a job
@@ -832,6 +841,7 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 	rec := &j.rec
 	rec.Daemon = r.only == nil
 	rec.Duration = j.ms(end)
+	rec.SliceOffset = r.offset(j.t0)
 
 	var k bpfPkey
 	var s bpfStat

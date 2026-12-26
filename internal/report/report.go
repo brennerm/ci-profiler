@@ -3,6 +3,7 @@ package report
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -113,6 +114,12 @@ func (t *Time) label(s model.Slice, ms float64) {
 	}
 }
 
+// firstInterval returns when the sampling interval ends in which a tag started.
+func firstInterval(rec *model.Recording, start float64) float64 {
+	n := math.Floor((start-rec.SliceOffset)/rec.SliceMS) + 1
+	return rec.SliceOffset + n*rec.SliceMS
+}
+
 var wrappers = map[string]bool{"sudo": true, "env": true, "timeout": true, "nice": true, "time": true, "xvfb-run": true, "bash (step script)": true, "sh (step script)": true}
 
 func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
@@ -144,21 +151,25 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 				mem[at] += sl[model.SliceMem]
 				st.Mem = max(st.Mem, mem[at])
 			}
-			left := t.End - t.Start
-			for _, sl := range t.Slices {
-				if left <= 0 {
+			at, next := t.Start, firstInterval(rec, t.Start)
+			for n, sl := range t.Slices {
+				if at >= t.End {
 					break // only background processes from here on
 				}
-				ms := min(left, rec.SliceMS)
-				left -= rec.SliceMS
+				ms := min(t.End, next) - at
 				st.Time.label(sl, ms)
-				cpuUS += float64(sl[0]) * ms / rec.SliceMS // a cut-off interval counts in part
+				cpu := float64(sl[0])
+				if next > t.End && n < len(t.Slices)-1 {
+					cpu *= ms / (next - at) // background processes did some of it after the end
+				}
+				cpuUS += cpu
 				if sl[3] > 0 {
 					st.NetActive += ms
 				}
+				at, next = next, next+rec.SliceMS
 			}
-			if left > 0 { // trailing samples without any activity are left out
-				st.Time.Idle += left
+			if at < t.End { // trailing samples without any activity are left out
+				st.Time.Idle += t.End - at
 			}
 		}
 		if w := st.End - st.Start; w > 0 {
