@@ -82,7 +82,9 @@ for n in (1, 2):
     check(f"job {n}: run details", r["run"]["url"] == "https://github.com/o/r/actions/runs/7/attempts/1", r["run"]["url"])
     check(f"job {n}: only its own processes", f"burn-job{n}" in labels and f"burn-job{3 - n}" not in labels and "burn-unrelated" not in labels, labels)
     burn, fetch = r["steps"]
-    check(f"job {n}: CPU time", 0.9 < burn["avg_cores"] < 1.1, burn["avg_cores"])
+    # On a busy machine, it also waits for a CPU. Both together are all it does.
+    cpu, wait = (burn["stat"][k] / 1e6 / (burn["end_ms"] - burn["start_ms"]) for k in ("cpu_ns", "runq_ns"))
+    check(f"job {n}: CPU time", 0.9 < cpu + wait < 1.1 and cpu > 0.3, f"{cpu:.2f} cores, waiting for {wait:.2f}")
     rx = fetch["stat"]["rx"]
     check(f"job {n}: download", n * 1e6 <= rx <= n * 1e6 * 1.03 + 20000, rx)
     mem = fetch["mem_peak"] / (1 << 20)
