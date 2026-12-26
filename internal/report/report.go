@@ -2,6 +2,7 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"sort"
@@ -85,6 +86,15 @@ func RunFromEnv(env func(string) string) *Run {
 	return r
 }
 
+// RunFromGitLab does the same with GitLab's variables.
+func RunFromGitLab(env map[string]string) *Run {
+	return &Run{
+		Platform: "gitlab", Repository: env["CI_PROJECT_PATH"], Workflow: env["CI_CONFIG_PATH"], ID: env["CI_PIPELINE_ID"], Attempt: "1", // a retried job gets a new ID
+		Event: env["CI_PIPELINE_SOURCE"], Branch: cmp.Or(env["CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"], env["CI_COMMIT_REF_NAME"]), Commit: env["CI_COMMIT_SHA"],
+		URL: env["CI_PIPELINE_URL"],
+	}
+}
+
 type Report struct {
 	Run        *Run             `json:"run,omitempty"`
 	JobID      string           `json:"job_id"`
@@ -120,7 +130,8 @@ func firstInterval(rec *model.Recording, start float64) float64 {
 	return rec.SliceOffset + n*rec.SliceMS
 }
 
-var wrappers = map[string]bool{"sudo": true, "env": true, "timeout": true, "nice": true, "time": true, "xvfb-run": true, "bash (step script)": true, "sh (step script)": true}
+var wrappers = map[string]bool{"sudo": true, "env": true, "timeout": true, "nice": true, "time": true, "xvfb-run": true, "bash (step script)": true, "sh (step script)": true,
+	"dumb-init": true, "entrypoint": true, "gitlab-runner-build": true} // the last three start GitLab's helper container
 
 func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 	r := &Report{JobID: jobID, Recording: rec}

@@ -49,6 +49,9 @@ const (
 // are the runner's own helpers and are left out. self is the profiler's own
 // GITHUB_ACTION: its post step is still running, so the API can't describe it.
 func Match(rec *model.Recording, job *Job, self string) []Step {
+	if rec.GitLab != nil {
+		return gitlab(rec)
+	}
 	var tags []int
 	for i, t := range rec.Tags {
 		if (t.Action != "" || !t.EnvOK) && (self == "" || t.Action != self) {

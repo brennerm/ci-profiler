@@ -56,9 +56,12 @@ type tagState struct {
 	stopped bool
 }
 
-// job is what has been recorded for one worker.
+// job is what has been recorded for one worker, or for the containers of one GitLab job.
 type job struct {
 	rec     model.Recording
+	helper  string  // how GitLab's helper container was started, to tell it from the script's
+	ended   uint64  // when the last of a GitLab job's containers ended, 0 while one runs
+	rest    bpfStat // tag 0 at that time
 	worker  uint32
 	t0      uint64  // CLOCK_MONOTONIC at the start
 	base    bpfStat // tag 0 at the start
@@ -117,6 +120,7 @@ type recorder struct {
 	mu     sync.Mutex
 	only   *job            // when recording a single job from inside
 	jobs   map[uint32]*job // by worker, in daemon mode
+	gitlab map[uint64]*job // by GitLab's job ID. nil: to be ignored
 	byTag  map[uint32]*job
 	dns    map[netip.Addr][]dnsName
 	onDone func(*model.Recording)
@@ -165,15 +169,17 @@ func Daemon(ctx context.Context, slice time.Duration, ready func() error, done f
 	}
 	defer r.close()
 	r.onDone = done
+	r.skipRunning()
 	if err := r.attach(); err != nil {
 		return err
 	}
 	_, err := r.run(ctx, ready)
+	r.finishGitLab(math.MaxUint64)
 	return err
 }
 
 func newRecorder(slice time.Duration) *recorder {
-	return &recorder{slice: slice, meminfo: procFile{name: "/proc/meminfo"}, diskstats: procFile{name: "/proc/diskstats"}, jobs: map[uint32]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
+	return &recorder{slice: slice, meminfo: procFile{name: "/proc/meminfo"}, diskstats: procFile{name: "/proc/diskstats"}, jobs: map[uint32]*job{}, gitlab: map[uint64]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
 }
 
 func (r *recorder) newJob(worker uint32, t0 uint64) *job {
@@ -241,6 +247,7 @@ func (r *recorder) run(ctx context.Context, ready func() error) (uint64, error) 
 		}
 		r.mu.Lock()
 		r.sample()
+		r.finishGitLab(mono())
 		r.mu.Unlock()
 	}
 	end := mono()
@@ -370,6 +377,9 @@ func (r *recorder) handle(b []byte) {
 			r.jobs[e.H.P.Tgid] = r.newJob(e.H.P.Tgid, e.H.Ts)
 			return
 		}
+		if e.Job[0] != 0 {
+			r.container(&e)
+		}
 		j := r.jobOf(e.H.Tag)
 		if j == nil {
 			return
@@ -386,9 +396,9 @@ func (r *recorder) handle(b []byte) {
 		if e.Left != 0 {
 			j.procs[i].Tag, j.procs[i].Parent = 0, -1
 		}
-		if t := j.tag(e.H.Tag); t != nil && t.Root == i && !t.EnvOK {
+		if t := j.tag(e.H.Tag); t != nil && t.Root == i && !t.EnvOK && j.rec.GitLab == nil {
 			var env map[string]string
-			env, t.EnvOK = githubEnv(int(e.H.P.Tgid))
+			env, t.EnvOK = jobEnv(int(e.H.P.Tgid), githubNames)
 			t.Action = env["GITHUB_ACTION"]
 			if r.only == nil && j.rec.GitHub == nil && env["GITHUB_RUN_ID"] != "" {
 				delete(env, "GITHUB_ACTION")
@@ -400,6 +410,11 @@ func (r *recorder) handle(b []byte) {
 		// "cargo run" turns into the program it built. It's still that command.
 		if tool || !p.Tool || !p.Exec {
 			p.Label, p.Tool = label, tool
+		}
+		if j.rec.GitLab != nil && (p.Label == "bash" || p.Label == "sh") {
+			if t := j.tag(e.H.Tag); t != nil && (t.Action == "helper" || t.Action == "build" && t.Root == i) {
+				p.Label += " (step script)"
+			}
 		}
 		p.Exec = true
 	case evExit:
@@ -430,18 +445,18 @@ func (r *recorder) handle(b []byte) {
 		}
 		if t := j.tag(e.H.Tag); t != nil && t.Root == i {
 			t.End, t.stopped = p.End, true
+			if j.rec.GitLab != nil && !slices.ContainsFunc(j.tags, func(t *tagState) bool { return !t.stopped }) {
+				r.sample()
+				j.ended = e.H.Ts
+				_ = r.objs.Tags.Lookup(uint32(0), &j.rest)
+			}
 		}
 	case evOOM:
 		var e bpfEvOom
 		if !decode(b, &e) {
 			return
 		}
-		if r.only != nil {
-			r.only.oomKill(e.Pid, e.H.Ts)
-		}
-		for _, j := range r.jobs {
-			j.oomKill(e.Pid, e.H.Ts)
-		}
+		r.each(func(j *job) { j.oomKill(e.Pid, e.H.Ts) })
 	case evPull:
 		var e bpfEvPull
 		if !decode(b, &e) {
@@ -516,13 +531,13 @@ func (r *job) proc(k bpfPkey, tag uint32, ts uint64, ppid int) int {
 }
 
 // The only variables that are kept. The runner sets them, and none is secret.
-var envNames = []string{
+var githubNames = []string{
 	"GITHUB_ACTION", "GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_WORKFLOW", "GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
 	"GITHUB_EVENT_NAME", "GITHUB_HEAD_REF", "GITHUB_REF_NAME", "GITHUB_SHA", "RUNNER_NAME",
 }
 
-// githubEnv reads those variables and drops the rest, which may hold secrets.
-func githubEnv(pid int) (map[string]string, bool) {
+// jobEnv reads those variables and drops the rest, which may hold secrets.
+func jobEnv(pid int, names []string) (map[string]string, bool) {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
 	if err != nil || len(b) == 0 {
 		return nil, false
@@ -530,7 +545,7 @@ func githubEnv(pid int) (map[string]string, bool) {
 	env := map[string]string{}
 	for _, kv := range bytes.Split(b, []byte{0}) {
 		k, v, _ := bytes.Cut(kv, []byte{'='})
-		if slices.Contains(envNames, string(k)) {
+		if slices.Contains(names, string(k)) {
 			env[string(k)] = string(v)
 		}
 	}
@@ -599,9 +614,26 @@ func (r *recorder) offset(ts uint64) float64 {
 	return float64(ns) / 1e6
 }
 
+// each calls f for every job that runs now.
+func (r *recorder) each(f func(*job)) {
+	if r.only != nil {
+		f(r.only)
+	}
+	for _, j := range r.jobs {
+		f(j)
+	}
+	for _, j := range r.gitlab {
+		if j != nil && j.ended == 0 {
+			f(j)
+		}
+	}
+}
+
 func (r *recorder) sample() {
-	if r.only == nil && len(r.jobs) == 0 {
-		return // waiting for a job
+	waiting := true
+	r.each(func(*job) { waiting = false })
+	if waiting {
+		return
 	}
 	// These can take a moment, so read the clock after them, right before the counters.
 	mem := r.memory(mono())
@@ -610,7 +642,7 @@ func (r *recorder) sample() {
 	now := mono()
 	running := r.running(now)
 	tags := r.tags()
-	sampleJob := func(j *job) {
+	r.each(func(j *job) {
 		j.disk(disks, uint64(j.ms(now)))
 		if total > 0 {
 			m := &j.rec.Memory
@@ -632,13 +664,7 @@ func (r *recorder) sample() {
 			s.Cpu = max(s.Cpu, t.last.Cpu)
 			t.last = s
 		}
-	}
-	if r.only != nil {
-		sampleJob(r.only)
-	}
-	for _, j := range r.jobs {
-		sampleJob(j)
-	}
+	})
 }
 
 // running returns for how long the current threads of each tag have been on a
@@ -886,7 +912,7 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 		}
 		rec.Tags = append(rec.Tags, t.Tag)
 	}
-	if r.objs.Tags.Lookup(uint32(0), &s) == nil {
+	if s = j.rest; j.ended != 0 || r.objs.Tags.Lookup(uint32(0), &s) == nil {
 		rec.Untagged = model.Stat{CPU: sub(s.Cpu, j.base.Cpu), RX: sub(s.Rx, j.base.Rx), TX: sub(s.Tx, j.base.Tx),
 			RXLocal: sub(s.RxLocal, j.base.RxLocal), TXLocal: sub(s.TxLocal, j.base.TxLocal)}
 	}

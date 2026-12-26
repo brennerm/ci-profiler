@@ -27,6 +27,7 @@ action:
 test: check build
 	$(ROOT) 'python3 test/integration.py bin/agent-linux-amd64'
 	$(ROOT) 'python3 test/daemon.py bin/agent-linux-amd64'
+	$(ROOT) 'python3 test/gitlab.py bin/agent-linux-amd64'
 	$(ROOT) 'python3 test/containers.py bin/agent-linux-amd64'
 	$(ROOT) 'python3 test/pulls.py bin/agent-linux-amd64'
 overhead: build

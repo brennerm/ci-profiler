@@ -52,10 +52,11 @@ type Proc struct {
 	OOM     bool   `json:"oom_killed,omitempty"`
 }
 
-// Tag is one direct child of the runner's worker, with everything it started.
+// Tag is one direct child of the runner's worker, or on GitLab one run of a
+// container, with everything it started.
 type Tag struct {
 	ID     int     `json:"id"`
-	Action string  `json:"action"` // GITHUB_ACTION, empty if it had none or couldn't be read
+	Action string  `json:"action"` // GITHUB_ACTION, empty if it had none or couldn't be read. On GitLab helper, build or service
 	EnvOK  bool    `json:"env_ok"` // whether the environment could be read
 	Root   int     `json:"root"`
 	Start  float64 `json:"start_ms"`
@@ -143,6 +144,7 @@ type Recording struct {
 	Daemon bool `json:"daemon,omitempty"`
 	// GitHub has the variables that identify the job, only set by the daemon.
 	GitHub    map[string]string `json:"github,omitempty"`
+	GitLab    map[string]string `json:"gitlab,omitempty"`
 	Kernel    string            `json:"kernel"`
 	CPUs      int               `json:"cpus"`
 	StartedAt time.Time         `json:"started_at"`
