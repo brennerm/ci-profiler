@@ -277,6 +277,9 @@ func (r *recorder) load(daemon bool) error {
 	if err := spec.Variables[bpfVarHasPrevState].Set(hasPrevState()); err != nil {
 		return err
 	}
+	if err := spec.Variables[bpfVarHasNonblock].Set(hasNonblock()); err != nil {
+		return err
+	}
 	if err := spec.LoadAndAssign(&r.objs, nil); err != nil {
 		var ve *ebpf.VerifierError
 		if errors.As(err, &ve) {
@@ -296,7 +299,7 @@ func (r *recorder) attach() error {
 	for name, p := range map[string]*ebpf.Program{
 		"sched_switch": r.objs.OnSwitch, "sched_wakeup": r.objs.OnWakeup,
 		"exec": r.objs.OnExec, "exit": r.objs.OnExit, "taskstats_exit": r.objs.OnExitMem,
-		"tcp_cleanup_rbuf": r.objs.OnTcpRecv, "tcp_sendmsg": r.objs.OnTcpSend,
+		"tcp_recvmsg": r.objs.OnTcpRecv, "tcp_splice_read": r.objs.OnTcpSplice, "tcp_sendmsg": r.objs.OnTcpSend,
 		"fork":                r.objs.OnFork,
 		"unix_stream_sendmsg": r.objs.OnUnixSend, "unix_release_sock": r.objs.OnUnixClose,
 	} {
@@ -1103,4 +1106,18 @@ func hasPrevState() bool {
 	}
 	f, ok := p.Target.(*btf.FuncProto)
 	return !ok || len(f.Params) > 4
+}
+
+// hasNonblock says whether tcp_recvmsg has the argument that Linux 5.19 removed.
+func hasNonblock() bool {
+	k, err := btf.LoadKernelSpec()
+	if err != nil {
+		return false
+	}
+	var f *btf.Func
+	if k.TypeByName("tcp_recvmsg", &f) != nil {
+		return false
+	}
+	p, ok := f.Type.(*btf.FuncProto)
+	return ok && len(p.Params) == 6
 }

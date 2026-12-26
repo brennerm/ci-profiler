@@ -209,6 +209,7 @@ const (
 	bpfProgOnSwitch    = "on_switch"
 	bpfProgOnTcpRecv   = "on_tcp_recv"
 	bpfProgOnTcpSend   = "on_tcp_send"
+	bpfProgOnTcpSplice = "on_tcp_splice"
 	bpfProgOnUnixClose = "on_unix_close"
 	bpfProgOnUnixSend  = "on_unix_send"
 	bpfProgOnWakeup    = "on_wakeup"
@@ -220,6 +221,7 @@ const (
 	bpfVarU6           = "_u6"
 	bpfVarU7           = "_u7"
 	bpfVarDaemonMode   = "daemon_mode"
+	bpfVarHasNonblock  = "has_nonblock"
 	bpfVarHasPrevState = "has_prev_state"
 	bpfVarInContainer  = "in_container"
 	bpfVarLostConns    = "lost_conns"
@@ -284,6 +286,7 @@ type bpfProgramSpecs struct {
 	OnSwitch    *ebpf.ProgramSpec `ebpf:"on_switch"`
 	OnTcpRecv   *ebpf.ProgramSpec `ebpf:"on_tcp_recv"`
 	OnTcpSend   *ebpf.ProgramSpec `ebpf:"on_tcp_send"`
+	OnTcpSplice *ebpf.ProgramSpec `ebpf:"on_tcp_splice"`
 	OnUnixClose *ebpf.ProgramSpec `ebpf:"on_unix_close"`
 	OnUnixSend  *ebpf.ProgramSpec `ebpf:"on_unix_send"`
 	OnWakeup    *ebpf.ProgramSpec `ebpf:"on_wakeup"`
@@ -318,6 +321,7 @@ type bpfVariableSpecs struct {
 	U6           *ebpf.VariableSpec `ebpf:"_u6"`
 	U7           *ebpf.VariableSpec `ebpf:"_u7"`
 	DaemonMode   *ebpf.VariableSpec `ebpf:"daemon_mode"`
+	HasNonblock  *ebpf.VariableSpec `ebpf:"has_nonblock"`
 	HasPrevState *ebpf.VariableSpec `ebpf:"has_prev_state"`
 	InContainer  *ebpf.VariableSpec `ebpf:"in_container"`
 	LostConns    *ebpf.VariableSpec `ebpf:"lost_conns"`
@@ -391,6 +395,7 @@ type bpfVariables struct {
 	U6           *ebpf.Variable `ebpf:"_u6"`
 	U7           *ebpf.Variable `ebpf:"_u7"`
 	DaemonMode   *ebpf.Variable `ebpf:"daemon_mode"`
+	HasNonblock  *ebpf.Variable `ebpf:"has_nonblock"`
 	HasPrevState *ebpf.Variable `ebpf:"has_prev_state"`
 	InContainer  *ebpf.Variable `ebpf:"in_container"`
 	LostConns    *ebpf.Variable `ebpf:"lost_conns"`
@@ -417,6 +422,7 @@ type bpfPrograms struct {
 	OnSwitch    *ebpf.Program `ebpf:"on_switch"`
 	OnTcpRecv   *ebpf.Program `ebpf:"on_tcp_recv"`
 	OnTcpSend   *ebpf.Program `ebpf:"on_tcp_send"`
+	OnTcpSplice *ebpf.Program `ebpf:"on_tcp_splice"`
 	OnUnixClose *ebpf.Program `ebpf:"on_unix_close"`
 	OnUnixSend  *ebpf.Program `ebpf:"on_unix_send"`
 	OnWakeup    *ebpf.Program `ebpf:"on_wakeup"`
@@ -434,6 +440,7 @@ func (p *bpfPrograms) Close() error {
 		p.OnSwitch,
 		p.OnTcpRecv,
 		p.OnTcpSend,
+		p.OnTcpSplice,
 		p.OnUnixClose,
 		p.OnUnixSend,
 		p.OnWakeup,
