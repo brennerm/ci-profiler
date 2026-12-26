@@ -143,7 +143,9 @@ check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "c
 busy, cores = share("cpu", "cpu_ms"), s["cpu"]["avg_cores"]
 check("cpu step is busy", busy > 0.9 and 0.85 < cores < 1.1, f"{busy:.0%} of the time, {cores:.2f} cores")
 check("sleep step is idle", share("sleep", "idle_ms") > 0.95)
-check("disk step waits on disk", share("disk", "disk_ms") > 0.5, s["disk"]["time"])
+# Not its label: reading from a fast disk takes about as much CPU time as waiting for it.
+cpu, runq, io = (s["disk"]["stat"][k] / 1e6 / wall("disk") for k in ("cpu_ns", "runq_ns", "disk_wait_ns"))
+check("disk step waits on disk", io > 0.3 and 0.9 < cpu + runq + io < 1.1, f"{io:.0%} of the time, {cpu:.0%} on a CPU")
 rx = s["curl"]["stat"]["rx"]
 check("curl byte count within 3%", SIZE <= rx <= SIZE * 1.03, f"{100 * (rx / SIZE - 1):+.2f}%")
 tag = rec["tags"][s["short"]["tags"][0]]["id"]
