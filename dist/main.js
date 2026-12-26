@@ -44,6 +44,24 @@ async function guard(fn) {
   }
   process.exit(0);
 }
+function otlpEnv(env = process.env) {
+  const set = ["endpoint", "traces-endpoint", "metrics-endpoint", "headers"].map((n) => [n, input(`otlp-${n}`)]).filter(([, v]) => v);
+  if (!set.some(([n]) => n.endsWith("endpoint"))) return;
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("OTEL_EXPORTER_OTLP_"))),
+    ...Object.fromEntries(set.map(([n, v]) => [`OTEL_EXPORTER_OTLP_${n.toUpperCase().replace("-", "_")}`, v]))
+  };
+}
+function outputs() {
+  const on = (name) => {
+    const value = input(name).toLowerCase();
+    if (!["true", "false", ""].includes(value)) throw new Error(`"${name}" must be true or false`);
+    return value === "true";
+  };
+  const res = { summary: on("summary"), artifact: on("artifact"), otlp: otlpEnv() };
+  if (!Object.values(res).some(Boolean)) throw new Error('no output is on: set "summary", "artifact" or "otlp-endpoint"');
+  return res;
+}
 
 // action/release.json
 var release_default = { version: "", sha256: { amd64: "", arm64: "" } };
@@ -65,6 +83,8 @@ async function getAgent() {
 }
 guard(async () => {
   if (process.platform !== "linux") throw new Error("only Linux runners are supported");
+  const { summary, artifact, otlp } = outputs();
+  const places = [summary && "the job summary", artifact && "an artifact", otlp && "OpenTelemetry"].filter(Boolean);
   import_node_fs2.default.mkdirSync(dir, { recursive: true });
   const agent = await getAgent();
   import_node_fs2.default.chmodSync(agent, 493);
@@ -83,7 +103,7 @@ guard(async () => {
       import_node_fs2.default.appendFileSync(process.env.GITHUB_STATE, `agent=${agent}
 pid=${read("ready")}
 `);
-      console.log("Recording. The profile appears in the job summary.");
+      console.log(`Recording. At the end of the job, the profile goes to ${places.join(" and ")}.`);
       return;
     }
     await sleep(100);

@@ -33,6 +33,18 @@ export function otlpEnv(env = process.env) {
 	};
 }
 
+/** Where the profile goes. Each output is on only if its input says so. */
+export function outputs() {
+	const on = (name) => {
+		const value = input(name).toLowerCase();
+		if (!['true', 'false', ''].includes(value)) throw new Error(`"${name}" must be true or false`);
+		return value === 'true';
+	};
+	const res = { summary: on('summary'), artifact: on('artifact'), otlp: otlpEnv() };
+	if (!Object.values(res).some(Boolean)) throw new Error('no output is on: set "summary", "artifact" or "otlp-endpoint"');
+	return res;
+}
+
 /**
  * Whether the API's steps include the one that started at `since` (ms). While the API is behind,
  * its running step is an earlier one. It truncates times to seconds.

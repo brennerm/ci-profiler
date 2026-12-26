@@ -100,7 +100,7 @@ try:
           pod("api", command=["python3", "-c", API], container={"readinessProbe": {"httpGet": {"path": "/", "port": 80}, "periodSeconds": 1}}))
     kubectl("-n", NS, "wait", "--for=condition=Ready", "pod/api", "--timeout=180s")
     kubectl("-n", "ci-profiler", "patch", "ds/ci-profiler", "--type=json", "-p", json.dumps(
-        [{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": v} for v in ("-api", f"http://api.{NS}.svc")]))
+        [{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": v} for v in ("-api", f"http://api.{NS}.svc", "-out", OUT)]))
     rollout()
 
     unrelated = pod("unrelated", 'printf %s "$BURN" >/tmp/burn.sh; bash /tmp/burn.sh unrelated 5', env={"BURN": BURN})

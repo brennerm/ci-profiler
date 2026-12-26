@@ -84,7 +84,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: agent, path: bin }
       - uses: ./
-        with: { agent-path: bin/agent-linux-amd64 }
+        with: { agent-path: bin/agent-linux-amd64, artifact: true }
       - name: Named step
         id: my-step
         run: test/burn.sh named 2

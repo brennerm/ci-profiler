@@ -16,13 +16,16 @@ def check(name, ok, detail=""):
 
 
 started = {}
+asked = []
 sent = []
 
 
 class Api(http.server.BaseHTTPRequestHandler):  # GitHub's list of a run's jobs
     def do_GET(self):
         iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-        jobs = [{"id": 100 + n, "name": f"job {n}", "runner_name": f"runner-{n}", "status": "completed", "started_at": iso(t),
+        asked.append(self.path)
+        # GitHub never sees job 3 end, so the daemon keeps asking.
+        jobs = [{"id": 100 + n, "name": f"job {n}", "runner_name": f"runner-{n}", "status": "in_progress" if n == 3 else "completed", "started_at": iso(t),
                  "steps": [{"name": "Burn", "number": 2, "status": "completed", "conclusion": "success", "started_at": iso(t), "completed_at": iso(t + 2)},
                            {"name": "Fetch", "number": 3, "status": "completed", "conclusion": "success", "started_at": iso(t + 2), "completed_at": iso(t + 3)}]}
                 for n, t in started.items()]
@@ -45,13 +48,29 @@ threading.Thread(target=api.serve_forever, daemon=True).start()
 
 # A process called Runner.Worker, whose children are steps.
 shutil.copy("/bin/bash", f"{tmp}/Runner.Worker")
-log = open(f"{tmp}/log", "w+")
-agent = subprocess.Popen([AGENT, "daemon", "-out", out, "-api", f"http://127.0.0.1:{api.server_port}"], stderr=log,
-                         env={**os.environ, "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{api.server_port}/otlp", "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer%20t"})
-while "waiting" not in open(f"{tmp}/log").read():
-    if agent.poll() is not None:
-        sys.exit("daemon failed: " + open(f"{tmp}/log").read())
-    time.sleep(0.05)
+FILES = {"CI_PROFILER_OUT": out}
+OTEL = {"OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{api.server_port}/otlp", "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer%20t"}
+
+
+def start(outputs):
+    cwd = tempfile.mkdtemp(dir=tmp)
+    with open(f"{tmp}/log", "w") as log:
+        agent = subprocess.Popen([AGENT, "daemon", "-api", f"http://127.0.0.1:{api.server_port}"], stderr=log, cwd=cwd, env={**os.environ, **outputs})
+    while "waiting" not in open(f"{tmp}/log").read():
+        if agent.poll() is not None:
+            sys.exit("daemon failed: " + open(f"{tmp}/log").read())
+        time.sleep(0.05)
+    return agent, cwd
+
+
+# Reports of earlier jobs: one is too old.
+for name, days in ("1", 31), ("2", 29):
+    os.makedirs(f"{out}/{name}")
+    open(f"{out}/{name}/report.json", "w").close()
+    os.utime(f"{out}/{name}/report.json", (time.time() - days * 86400,) * 2)
+agent, _ = start({**FILES, **OTEL})
+check("only the old report deleted", os.listdir(out) == ["2"], os.listdir(out))
+shutil.rmtree(f"{out}/2")
 
 
 # With Docker, each job also runs a container, recognisable by its program.
@@ -110,5 +129,23 @@ for n in (1, 2):
         cpu = sum(p["stat"]["cpu_ns"] for p in rec["procs"] if p["label"] == HASH[n] and p["tag"] in tags) / 1e9
         check(f"job {n}: its own container", cpu > 0.1 and HASH[3 - n] not in labels, f"{cpu:.1f} s")
     check(f"job {n}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw)
+
+r = subprocess.run([AGENT, "daemon"], stderr=subprocess.PIPE, text=True, timeout=10)
+check("without outputs: refuses to start", r.returncode != 0 and "no output" in r.stderr, r.stderr)
+# Only OpenTelemetry: no files, so a job must not get lost if the daemon has to stop meanwhile.
+before = set(os.listdir(out))
+agent, cwd = start(OTEL)
+del asked[:], sent[:]
+started[3] = time.time()
+subprocess.run([f"{tmp}/Runner.Worker", "-c", f"GITHUB_ACTION=__run {HERE}/burn.sh job3 1\ntrue"],
+               env={**os.environ, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "8", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_NAME": "runner-3"})
+deadline = time.time() + 10
+while time.time() < deadline and not asked:
+    time.sleep(0.05)
+agent.send_signal(signal.SIGTERM)
+check("without files: exits cleanly", agent.wait(25) == 0)
+print(open(f"{tmp}/log").read())
+check("without files: sent while stopping", sorted(p for p, _, _ in sent) == ["/otlp/v1/metrics", "/otlp/v1/traces"] and any(b"burn-job3" in b for _, _, b in sent), [p for p, _, _ in sent])
+check("without files: none written", not os.listdir(cwd) and set(os.listdir(out)) == before, os.listdir(cwd))
 subprocess.run(["rm", "-rf", tmp])
 sys.exit(f"{len(failed)} failed" if failed else 0)

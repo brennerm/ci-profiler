@@ -3,10 +3,13 @@ Description=Profiles the jobs of this machine's GitHub Actions runners
 After=network-online.target
 
 [Service]
+# Where reports go. It needs at least one of these outputs:
+#   CI_PROFILER_OUT=/var/lib/ci-profiler                 files
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318    OpenTelemetry
+EnvironmentFile=/etc/ci-profiler/env
 # For private repositories add: -token-file /etc/ci-profiler/token
-# To send reports to OpenTelemetry, set OTEL_EXPORTER_OTLP_ENDPOINT in this file.
-EnvironmentFile=-/etc/ci-profiler/env
-ExecStart=/usr/local/bin/ci-profiler daemon -out /var/lib/ci-profiler
+ExecStart=/usr/local/bin/ci-profiler daemon
+# The only place it can write to.
 StateDirectory=ci-profiler
 Restart=on-failure
 # Root, because loading eBPF and reading other users' processes needs it.
