@@ -1,5 +1,4 @@
-# One agent per node. It records the jobs of all runner pods there, and writes
-# the reports to the node's /var/lib/ci-profiler.
+# One agent per node. It records the jobs of all runner pods there.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -25,7 +24,12 @@ spec:
         - name: agent
           image: ci-profiler:dev
           imagePullPolicy: IfNotPresent
-          args: [daemon, -out, /var/lib/ci-profiler, -ready, /run/ci-profiler.ready]
+          args: [daemon, -ready, /run/ci-profiler.ready]
+          # Where reports go. It needs at least one output: files, with
+          # CI_PROFILER_OUT=/var/lib/ci-profiler in this ConfigMap, or
+          # OpenTelemetry, with the secret below.
+          envFrom:
+            - configMapRef: { name: ci-profiler, optional: true }
           env:
             # Only for private repositories: a token that may read Actions.
             - name: GITHUB_TOKEN
