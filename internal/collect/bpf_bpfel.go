@@ -76,7 +76,8 @@ type bpfEvExec struct {
 	ArgsLen  uint32
 	IsWorker uint8
 	Left     uint8
-	Pad      uint16
+	JobToken uint8
+	Pad      uint8
 	Job      [24]int8
 	File     [128]int8
 	Args     [512]int8
@@ -220,6 +221,7 @@ const (
 	bpfVarU7           = "_u7"
 	bpfVarDaemonMode   = "daemon_mode"
 	bpfVarHasPrevState = "has_prev_state"
+	bpfVarInContainer  = "in_container"
 	bpfVarLostConns    = "lost_conns"
 	bpfVarLostEvents   = "lost_events"
 	bpfVarLostProcs    = "lost_procs"
@@ -317,6 +319,7 @@ type bpfVariableSpecs struct {
 	U7           *ebpf.VariableSpec `ebpf:"_u7"`
 	DaemonMode   *ebpf.VariableSpec `ebpf:"daemon_mode"`
 	HasPrevState *ebpf.VariableSpec `ebpf:"has_prev_state"`
+	InContainer  *ebpf.VariableSpec `ebpf:"in_container"`
 	LostConns    *ebpf.VariableSpec `ebpf:"lost_conns"`
 	LostEvents   *ebpf.VariableSpec `ebpf:"lost_events"`
 	LostProcs    *ebpf.VariableSpec `ebpf:"lost_procs"`
@@ -389,6 +392,7 @@ type bpfVariables struct {
 	U7           *ebpf.Variable `ebpf:"_u7"`
 	DaemonMode   *ebpf.Variable `ebpf:"daemon_mode"`
 	HasPrevState *ebpf.Variable `ebpf:"has_prev_state"`
+	InContainer  *ebpf.Variable `ebpf:"in_container"`
 	LostConns    *ebpf.Variable `ebpf:"lost_conns"`
 	LostEvents   *ebpf.Variable `ebpf:"lost_events"`
 	LostProcs    *ebpf.Variable `ebpf:"lost_procs"`

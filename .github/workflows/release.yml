@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version: { description: "For example v0.1.0", required: true }
-permissions: { contents: write }
+permissions: { contents: write, packages: write }
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -29,11 +29,18 @@ jobs:
           jq -n --arg v "$VERSION" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
             '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
           make action
+      - name: Publish the container image
+        run: |
+          image=ghcr.io/brennerm/ci-profiler
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 -t "$image:$VERSION" -f kubernetes/Dockerfile --push bin
+          sed -i "s|$image:.*|$image:$VERSION|" gitlab/ci-profiler.yml
       - name: Tag and publish
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add action/release.json dist
+          git add action/release.json dist gitlab/ci-profiler.yml
           git commit -m "Release $VERSION"
           git tag "$VERSION"
           git push origin "$VERSION"

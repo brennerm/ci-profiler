@@ -1,6 +1,8 @@
 package collect
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -19,6 +21,36 @@ const gitlabIdle = 10 * time.Second
 var gitlabNames = []string{
 	"CI_JOB_ID", "CI_JOB_NAME", "CI_PROJECT_PATH", "CI_CONFIG_PATH", "CI_PIPELINE_ID", "CI_PIPELINE_SOURCE", "CI_PIPELINE_URL",
 	"CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", "CI_COMMIT_REF_NAME", "CI_COMMIT_SHA",
+}
+
+// GitLabJob records the job that this process is a service container of, until
+// ctx ends. env has the job's variables.
+func GitLabJob(ctx context.Context, slice time.Duration, env func(string) string, ready func() error) (*model.Recording, error) {
+	r := newRecorder(slice)
+	r.own = map[string]string{}
+	for _, name := range gitlabNames {
+		r.own[name] = env(name)
+	}
+	id, err := strconv.ParseUint(r.own["CI_JOB_ID"], 10, 64)
+	if err != nil {
+		return nil, errors.New("this isn't a service container of a GitLab job, because CI_JOB_ID isn't set")
+	}
+	if err := r.load(true); err != nil {
+		return nil, err
+	}
+	defer r.close()
+	if err := r.attach(); err != nil {
+		return nil, err
+	}
+	end, err := r.run(ctx, ready)
+	if err != nil {
+		return nil, err
+	}
+	j := r.gitlab[id]
+	if j == nil || j.helper == "" {
+		return nil, errors.New("no container of this job was seen")
+	}
+	return r.finish(j, end), nil
 }
 
 // skipRunning notes the GitLab jobs whose start was missed.
@@ -40,13 +72,17 @@ func (r *recorder) skipRunning() {
 func (r *recorder) container(e *bpfEvExec) {
 	id, err := strconv.ParseUint(cstr(e.Job[:]), 10, 64)
 	j, known := r.gitlab[id]
-	if err != nil || known && j == nil {
+	// Other jobs on this machine are none of this one's business.
+	if err != nil || known && j == nil || r.own != nil && r.own["CI_JOB_ID"] != strconv.FormatUint(id, 10) {
 		_ = r.objs.Tags.Delete(e.H.Tag)
 		return
 	}
 	if !known {
 		j = r.newJob(0, e.H.Ts)
-		j.rec.GitLab = map[string]string{"CI_JOB_ID": strconv.FormatUint(id, 10)}
+		j.rec.GitLab = r.own
+		if r.own == nil {
+			j.rec.GitLab = map[string]string{"CI_JOB_ID": strconv.FormatUint(id, 10)}
+		}
 		r.gitlab[id] = j
 	}
 	j.ended = 0
@@ -55,16 +91,13 @@ func (r *recorder) container(e *bpfEvExec) {
 	t := &tagState{Tag: model.Tag{ID: int(e.H.Tag), Root: i, Start: j.ms(e.H.Ts), Action: "service"}}
 	j.tags = append(j.tags, t)
 
-	// The job's token is only looked for, not kept: services don't get it.
-	env, ok := jobEnv(int(e.H.P.Tgid), append([]string{"CI_JOB_TOKEN"}, gitlabNames...))
-	_, token := env["CI_JOB_TOKEN"]
-	delete(env, "CI_JOB_TOKEN")
-	t.EnvOK = ok
-	if len(j.rec.GitLab) == 1 && ok {
-		env["CI_JOB_ID"] = j.rec.GitLab["CI_JOB_ID"]
-		j.rec.GitLab = env
+	if len(j.rec.GitLab) == 1 {
+		if env, ok := jobEnv(int(e.H.P.Tgid), gitlabNames); ok {
+			env["CI_JOB_ID"] = j.rec.GitLab["CI_JOB_ID"]
+			j.rec.GitLab = env
+		}
 	}
-	if !token && (ok || j.helper == "") {
+	if e.JobToken == 0 { // a service
 		return
 	}
 	// The first container that isn't a service is always the helper, which prepares the job.
@@ -80,6 +113,9 @@ func (r *recorder) container(e *bpfEvExec) {
 
 // finishGitLab completes the jobs that have had no container for a while.
 func (r *recorder) finishGitLab(now uint64) {
+	if r.own != nil {
+		return // GitLabJob does it
+	}
 	for id, j := range r.gitlab {
 		if j != nil && j.ended != 0 && now > j.ended+uint64(gitlabIdle) {
 			r.gitlab[id] = nil // a straggler must not replace the report

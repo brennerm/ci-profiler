@@ -118,9 +118,10 @@ type recorder struct {
 	tagStats []bpfStat
 
 	mu     sync.Mutex
-	only   *job            // when recording a single job from inside
-	jobs   map[uint32]*job // by worker, in daemon mode
-	gitlab map[uint64]*job // by GitLab's job ID. nil: to be ignored
+	only   *job              // when recording a single job from inside
+	jobs   map[uint32]*job   // by worker, in daemon mode
+	gitlab map[uint64]*job   // by GitLab's job ID. nil: to be ignored
+	own    map[string]string // in a service container: the variables of its job, the only one to record
 	byTag  map[uint32]*job
 	dns    map[netip.Addr][]dnsName
 	onDone func(*model.Recording)
@@ -270,6 +271,9 @@ func (r *recorder) load(daemon bool) error {
 	if err := spec.Variables[bpfVarDaemonMode].Set(daemon); err != nil {
 		return err
 	}
+	if err := spec.Variables[bpfVarInContainer].Set(inContainer); err != nil {
+		return err
+	}
 	if err := spec.Variables[bpfVarHasPrevState].Set(hasPrevState()); err != nil {
 		return err
 	}
@@ -311,7 +315,11 @@ func (r *recorder) attach() error {
 		return fmt.Errorf("attach memory iterator: %w", err)
 	}
 	// Host names are a convenience, so carry on without them.
-	l, err = link.AttachCgroup(link.CgroupOptions{Path: "/sys/fs/cgroup", Attach: ebpf.AttachCGroupInetIngress, Program: r.objs.OnIngress})
+	cgroup, err := topCgroup()
+	if err == nil {
+		defer cgroup.Close()
+		l, err = link.AttachCgroup(link.CgroupOptions{Path: fmt.Sprintf("/proc/self/fd/%d", cgroup.Fd()), Attach: ebpf.AttachCGroupInetIngress, Program: r.objs.OnIngress})
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "no host names, attach cgroup_skb:", err)
 	} else {
@@ -496,8 +504,8 @@ func (j *job) oomKill(pid uint32, ts uint64) {
 	if i, ok := j.byPID[pid]; ok {
 		k.Proc, k.Label = i, j.procs[i].Label
 		j.procs[i].OOM = true
-	} else if c, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
-		k.Label, _ = detect.Command(strings.TrimSpace(string(c)), nil)
+	} else if l := comm(pid); l != "" {
+		k.Label = l
 	}
 	j.rec.OOMKills = append(j.rec.OOMKills, k)
 }
@@ -520,9 +528,7 @@ func (r *job) proc(k bpfPkey, tag uint32, ts uint64, ppid int) int {
 	}
 	if ppid < 0 || p.Label == "" {
 		// Already running when we started.
-		if c, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", k.Tgid)); err == nil {
-			p.Label, _ = detect.Command(strings.TrimSpace(string(c)), nil)
-		}
+		p.Label = comm(k.Tgid)
 	}
 	i := len(r.procs)
 	r.procs = append(r.procs, p)
@@ -536,8 +542,48 @@ var githubNames = []string{
 	"GITHUB_EVENT_NAME", "GITHUB_HEAD_REF", "GITHUB_REF_NAME", "GITHUB_SHA", "RUNNER_NAME",
 }
 
+// inContainer: this process has its own process IDs, so /proc doesn't have those
+// that eBPF reports, or has others under the same number.
+var inContainer = func() bool {
+	const machine = "pid:[4026531836]" // the same on every Linux
+	ns, err := os.Readlink("/proc/self/ns/pid")
+	return err == nil && ns != machine
+}()
+
+// comm returns the label of a process that didn't start under our eyes.
+func comm(pid uint32) string {
+	if inContainer {
+		return ""
+	}
+	c, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return ""
+	}
+	label, _ := detect.Command(strings.TrimSpace(string(c)), nil)
+	return label
+}
+
+// topCgroup opens the cgroup that all others are in. Containers only see their
+// own, but the machine's always has this ID.
+func topCgroup() (*os.File, error) {
+	dir, err := os.Open("/sys/fs/cgroup")
+	if err != nil || !inContainer {
+		return dir, err
+	}
+	defer dir.Close()
+	const kernfs = 0xfe
+	fd, err := unix.OpenByHandleAt(int(dir.Fd()), unix.NewFileHandle(kernfs, []byte{1, 0, 0, 0, 0, 0, 0, 0}), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), "cgroup"), nil
+}
+
 // jobEnv reads those variables and drops the rest, which may hold secrets.
 func jobEnv(pid int, names []string) (map[string]string, bool) {
+	if inContainer {
+		return nil, false
+	}
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
 	if err != nil || len(b) == 0 {
 		return nil, false
