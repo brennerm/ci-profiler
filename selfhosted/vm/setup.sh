@@ -10,6 +10,7 @@ if [ "$1" = --remove ]; then
 fi
 ./ssh.sh 'cat > /tmp/agent' <../../bin/agent-linux-amd64
 ./ssh.sh 'cat > /tmp/ci-profiler.service' <../ci-profiler.service
+./ssh.sh 'sudo mkdir -p /etc/ci-profiler; sudo test -f /etc/ci-profiler/env || echo CI_PROFILER_OUT=/var/lib/ci-profiler | sudo install -m600 /dev/stdin /etc/ci-profiler/env'
 ./ssh.sh 'sudo install -m755 /tmp/agent /usr/local/bin/ci-profiler && sudo install -m644 /tmp/ci-profiler.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable -q ci-profiler && sudo systemctl restart ci-profiler'
 
 # The newest runner, checked against the digest GitHub publishes.

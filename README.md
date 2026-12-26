@@ -10,11 +10,11 @@ The same agent can be deployed in three ways:
 
 | | Runs on | Records | Workflow changes | Report goes to |
 |---|---|---|---|---|
-| [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary and artifact |
-| [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine | none | `/var/lib/ci-profiler` on the machine |
-| [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | `/var/lib/ci-profiler` on the node |
+| [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary, artifact, OpenTelemetry |
+| [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine | none | files on the machine, OpenTelemetry |
+| [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | files on the node, OpenTelemetry |
 
-All of them can also [send each report to OpenTelemetry](#opentelemetry).
+You choose which of these [outputs](#outputs) to use.
 
 All of them need root (a privileged container on Kubernetes), because the agent loads eBPF programs into the kernel.
 
@@ -44,7 +44,8 @@ flowchart LR
     end
     api["GitHub API"] -->|"step names"| post
     post --> summary["Job summary"]
-    post --> artifact["Artifact ci-profile-JOB_ID"]
+    post -.->|"if turned on"| artifact["Artifact ci-profile-JOB_ID"]
+    post -.->|"if turned on"| otel["OpenTelemetry backend"]
 ```
 
 Add it as the first step of a job:
@@ -61,7 +62,7 @@ steps:
 
 Until there is a release, the action has no agent to download. Build one with `make build` and pass its path as `agent-path`.
 
-The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline. The full data is in the `ci-profile-<job id>` artifact. If the profiler fails, it prints a warning and your job carries on.
+The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline. With `artifact: true`, the full data is also uploaded as the artifact `ci-profile-<job id>`. There are [other outputs](#outputs) too. If the profiler fails, it prints a warning and your job carries on.
 
 Values are sampled every 100 ms. Totals don't depend on that, but for finer graphs of short steps you can set `sample-interval` between `10ms` and `10s`:
 
@@ -89,12 +90,17 @@ flowchart LR
         r2["Runner 2"] --> j2["Job"]
         j1 -.->|"eBPF events"| agent["Agent<br/>(systemd service)"]
         j2 -.->|"eBPF events"| agent
-        agent -->|"one directory per job"| out[("/var/lib/ci-profiler")]
+        agent -->|"one directory per job"| out[("Files")]
     end
+    agent --> otel["OpenTelemetry backend"]
     api["GitHub API"] -->|"step names"| agent
 ```
 
-Copy the agent (`make build` puts it in `bin/`) to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Each job then gets a directory in `/var/lib/ci-profiler` with `report.json` and `summary.md`. Old reports are not deleted.
+Copy the agent (`make build` puts it in `bin/`) to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Then choose at least one [output](#outputs) in `/etc/ci-profiler/env`, such as files:
+
+```sh
+CI_PROFILER_OUT=/var/lib/ci-profiler
+```
 
 - For another sampling interval, add `-interval 20ms` to `ExecStart` in the service.
 - Several runners on one machine are kept apart.
@@ -122,8 +128,9 @@ flowchart LR
     subgraph node["Each Linux node"]
         p1["Runner pod 1"] -.->|"eBPF events"| agent["Agent pod<br/>(privileged, hostPID)"]
         p2["Runner pod 2"] -.->|"eBPF events"| agent
-        agent -->|"one directory per job"| out[("/var/lib/ci-profiler<br/>(hostPath)")]
+        agent -->|"one directory per job"| out[("Files<br/>(hostPath)")]
     end
+    agent --> otel["OpenTelemetry backend"]
     secret["Secret ci-profiler<br/>(optional token)"] --> agent
     api["GitHub API"] -->|"step names"| agent
 ```
@@ -136,13 +143,15 @@ There is no published image yet:
 
 ```sh
 kubectl apply -f kubernetes/ci-profiler.yaml
+# Writes reports to the node. For OpenTelemetry instead, see "Outputs" below.
+kubectl -n ci-profiler create configmap ci-profiler --from-literal=CI_PROFILER_OUT=/var/lib/ci-profiler
 # Only for private repositories: a token that may read Actions.
 kubectl -n ci-profiler create secret generic ci-profiler --from-literal=token="$(cat path/to/token)"
-kubectl -n ci-profiler rollout restart ds/ci-profiler   # reads the new token
+kubectl -n ci-profiler rollout restart ds/ci-profiler   # reads both
 ```
 
 - The manifest creates the namespace `ci-profiler`, which allows privileged pods, and tolerates all taints. Add a `nodeSelector` to run it on runner nodes only.
-- Reports stay on the node that ran the job, and old ones are not deleted.
+- [Files](#files) stay on the node that ran the job.
 - Nodes must be real or virtual machines. In kind, or k3s in a container, the agent can't look up the process IDs that eBPF reports.
 - Tested with ARC 0.15.1 in its default mode. Its `dind` mode is untested.
 - Jobs that run while the agent starts or is updated are lost, also on new nodes.
@@ -167,9 +176,28 @@ python3 test/arc.py you/repo RUN_ID kubernetes/ssh.sh sudo k3s kubectl
 kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the token
 ```
 
-## OpenTelemetry
+## Outputs
 
-The agent can send each finished job to an OpenTelemetry backend or Collector: a trace of its steps and processes, and metrics of what they used. This is off by default, and the reports above are written either way. If sending fails, the job carries on, and the log says why.
+A finished profile only goes where you configure it. Outputs don't depend on each other: use one or several, and if one fails, the others still work. Without any, the agent doesn't record.
+
+| Output | GitHub Action | Service and DaemonSet |
+|---|---|---|
+| Job summary | `summary`, on by default | – |
+| Artifact with the full report | `artifact: true` | – |
+| Files, one directory per job | – | `CI_PROFILER_OUT=/var/lib/ci-profiler` |
+| [OpenTelemetry](#opentelemetry) | `otlp-endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+
+The service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in the ConfigMap `ci-profiler`, except those for OpenTelemetry.
+
+### Files
+
+Each job gets a directory with `report.json` and `summary.md`. They are deleted after 30 days, and the oldest ones earlier if all together need more than 5 GB. `CI_PROFILER_KEEP_DAYS` and `CI_PROFILER_KEEP_MB` change that, with `0` for no limit. Directories with other files in them are never deleted.
+
+The service can only write to `/var/lib/ci-profiler`. For another place, change `StateDirectory` too.
+
+### OpenTelemetry
+
+The agent can send each finished job to an OpenTelemetry backend or Collector: a trace of its steps and processes, and metrics of what they used. If sending fails, the job carries on, and the log says why.
 
 In the GitHub Action, set the endpoint, and the backend's token if it needs one. The runner must be able to reach it:
 
@@ -191,10 +219,10 @@ The systemd service and the DaemonSet use OpenTelemetry's standard variables:
 
 If only the traces or only the metrics endpoint is set, only those are sent. For separate headers, there are also `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`.
 
-- **systemd:** put them in `/etc/ci-profiler/env`, one `NAME=value` per line, readable only by root. Then restart the service.
+- **systemd:** put them in `/etc/ci-profiler/env`, and make it readable only by root. Then restart the service.
 - **Kubernetes:** add `otlp-endpoint` and `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. Then restart the DaemonSet as above.
 
-To send a report again, for example after an outage, run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
+The agent retries for up to a minute, or 20 seconds if it has to stop. After that, the profile is lost unless another output has the report: then run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
 
 - Only protobuf over HTTP is supported, usually on port 4318. For a backend that only takes gRPC, put a Collector in between.
 - Jobs are sent when they end, so timestamps are as old as the job is long. Prometheus needs `out_of_order_time_window` for that, as in [`viz/prometheus.yml`](viz/prometheus.yml).
@@ -225,11 +253,11 @@ The agent runs as root, because loading eBPF requires it. Artifacts of public re
 - **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
-By default, nothing is sent anywhere except to the job's own summary and artifact. With an [OpenTelemetry](#opentelemetry) endpoint, the data above goes there too.
+This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary.
 
 ## Viewing profiles in Grafana
 
-This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded, with the agent from `make build`. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, disk, downloads and waiting.
+This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded, with the agent from `make build`. The jobs need `artifact: true`. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, disk, downloads and waiting.
 
 ```sh
 make build                      # once

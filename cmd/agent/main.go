@@ -92,13 +92,6 @@ func export(args []string) error {
 	in := fs.String("in", "report.json", "report to send")
 	_ = fs.Parse(args)
 
-	exporter, err := otlp.FromEnv(os.Getenv)
-	if err != nil {
-		return err
-	}
-	if exporter == nil {
-		return errors.New("OTEL_EXPORTER_OTLP_ENDPOINT isn't set")
-	}
 	b, err := os.ReadFile(*in)
 	if err != nil {
 		return err
@@ -110,9 +103,20 @@ func export(args []string) error {
 	if rep.Recording == nil {
 		return fmt.Errorf("%s isn't a report", *in)
 	}
+	return sendReport(&rep)
+}
+
+func sendReport(rep *report.Report) error {
+	exporter, err := otlp.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if exporter == nil {
+		return errors.New("OTEL_EXPORTER_OTLP_ENDPOINT isn't set")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), exportTimeout)
 	defer cancel()
-	return exporter.Export(ctx, &rep)
+	return exporter.Export(ctx, rep)
 }
 
 // writeFile writes to a new file and renames it, so a reader never sees half.
@@ -132,6 +136,7 @@ func makeReport(args []string) error {
 	self := fs.String("self", "", "GITHUB_ACTION of the profiler itself, to leave it out")
 	md := fs.String("md", "", "where to write the Markdown summary")
 	out := fs.String("json", "", "where to write the full report")
+	send := fs.Bool("send", false, "send the report to OpenTelemetry, as export does, instead of printing the summary")
 	_ = fs.Parse(args)
 
 	b, err := os.ReadFile(*in)
@@ -163,10 +168,15 @@ func makeReport(args []string) error {
 			return err
 		}
 	}
-	text := rep.Markdown()
-	if *md == "" {
-		fmt.Print(text)
-		return nil
+	if *md != "" {
+		if err := writeFile(*md, []byte(rep.Markdown())); err != nil {
+			return err
+		}
+	} else if !*send {
+		fmt.Print(rep.Markdown())
 	}
-	return writeFile(*md, []byte(text))
+	if *send {
+		return sendReport(rep)
+	}
+	return nil
 }
