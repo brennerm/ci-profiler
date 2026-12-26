@@ -24,6 +24,8 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 volatile const bool daemon_mode;
 /* Whether sched_switch passes the state, as it does since Linux 5.18 or so. */
 volatile const bool has_prev_state = true;
+/* Whether tcp_recvmsg has an argument nonblock before the flags, as it did until Linux 5.18. */
+volatile const bool has_nonblock;
 /* The agent is in a container and doesn't share the machine's process IDs. */
 volatile const bool in_container;
 
@@ -882,11 +884,33 @@ static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 	c->last = now;
 }
 
-SEC("fentry/tcp_cleanup_rbuf")
-int BPF_PROG(on_tcp_recv, struct sock *sk, int copied)
+/* tcp_cleanup_rbuf would see both of these, but kernels built with Clang, such
+ * as GitLab.com's, inline it. Then it never runs. These are only called from
+ * other files. */
+SEC("fexit/tcp_recvmsg")
+int on_tcp_recv(unsigned long long *ctx)
 {
-	if (copied > 0)
-		count_tcp(sk, copied, true);
+	int flags, ret;
+	if (has_nonblock) {
+		flags = ctx[4];
+		ret = ctx[6];
+		/* Or the compiler merges both reads into one whose place it computes, which verifiers refuse. */
+		barrier_var(flags);
+		barrier_var(ret);
+	} else {
+		flags = ctx[3];
+		ret = ctx[5];
+	}
+	if (ret > 0 && !(flags & (MSG_PEEK | MSG_ERRQUEUE)))
+		count_tcp((struct sock *)ctx[0], ret, true);
+	return 0;
+}
+
+SEC("fexit/tcp_splice_read")
+int BPF_PROG(on_tcp_splice, struct socket *sock, void *ppos, void *pipe, __u64 len, unsigned int flags, long ret)
+{
+	if (ret > 0)
+		count_tcp(sock->sk, ret, true);
 	return 0;
 }
 

@@ -105,7 +105,17 @@ SHORT = 3000
 step("short", f"for i in $(seq {SHORT}); do /bin/true; done")
 step("npm", "cd app && npm ci --install-links --cache ../npm-cache --silent --foreground-scripts")
 step("server", "python3 -m http.server 18765 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1")
-step("client", "for i in 1 2 3; do curl -sfo /dev/null http://127.0.0.1:18765/app/package-lock.json; done; sleep 1")
+step("client", """for i in 1 2 3; do curl -sfo /dev/null http://127.0.0.1:18765/app/package-lock.json; done; sleep 1
+python3 -c '
+import os, socket
+def get():
+    s = socket.create_connection(("127.0.0.1", 18765))
+    s.sendall(b"GET /app/package-lock.json HTTP/1.0\\r\\n\\r\\n")
+    return s
+s = get()
+while s.recv(1000, socket.MSG_PEEK): s.recv(5000)
+s, (r, w) = get(), os.pipe()
+while n := os.splice(s.fileno(), w, 5000): os.read(r, n)'""")
 MB = 1 << 20
 hold = lambda mb, s=0: f"python3 -c 'import time; b = b\"x\" * ({mb} << 20); time.sleep({s})'"
 step("mem", f"{hold(300, 1)} & {hold(200, 1)}; wait")
@@ -159,6 +169,8 @@ check("registry host name", any(h == "registry.npmjs.org" for _, h in hosts))
 check("local traffic is not a download", s["client"]["stat"]["rx"] == 0 and s["client"]["stat"]["rx_local"] > 0)
 srv = rec["tags"][s["server"]["tags"][0]]["stat"]
 check("background server stays with its step", srv["tx_local"] > 0)
+got = s["client"]["stat"]["rx_local"]
+check("bytes that are peeked at or spliced count once", got == srv["tx_local"], f"{got} received, {srv['tx_local']} sent")
 mem = {k: s[k]["mem_peak"] / MB for k in s}
 check("two processes' memory adds up", 500 <= mem["mem"] < 530, f"{mem['mem']:.0f} MB")
 top = [c["mem_peak"] / MB for c in s["mem"]["commands"]]

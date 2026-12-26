@@ -9,6 +9,8 @@
 #define PF_EXITING 0x00000004
 #define AF_INET 2
 #define AF_INET6 10
+#define MSG_PEEK 2
+#define MSG_ERRQUEUE 0x2000
 
 typedef struct { int counter; } atomic_t;
 struct signal_struct { atomic_t live; } CORE;
