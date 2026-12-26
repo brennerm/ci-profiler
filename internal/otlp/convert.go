@@ -14,8 +14,7 @@ import (
 	"github.com/brennerm/ci-profiler/internal/report"
 )
 
-// viz/load.py does the same conversion, and Grafana's dashboards in viz/ rely on
-// these names. Change them together.
+// Grafana's dashboards in viz/ rely on these names. Change them together.
 
 const minSpan = 5 // ms: shorter processes are only counted, to keep traces readable
 
@@ -238,7 +237,7 @@ func (c *converter) samples() {
 	}
 	c.metric("ci_job_info", points)
 
-	perSecond := 1000 / rec.SliceMS
+	perSecond := func(v uint64) float64 { return float64(v) * 1000 / rec.SliceMS }
 	var graphs [len(model.Slice{})][]point
 	for i, s := range c.rep.Steps {
 		sums := map[int]model.Slice{} // by interval, over the step's process trees
@@ -265,7 +264,7 @@ func (c *converter) samples() {
 				case k < 3: // microseconds
 					value /= rec.SliceMS * 1000
 				case k != model.SliceMem:
-					value *= perSecond
+					value = perSecond(v)
 				}
 				graphs[k] = append(graphs[k], point{c.at(float64(n+1) * rec.SliceMS), value, labels})
 			}
@@ -286,8 +285,8 @@ func (c *converter) samples() {
 		}
 	}
 	for _, s := range rec.Disk.Samples {
-		read = append(read, point{c.at(float64(s[0])), float64(s[1]) * perSecond, job})
-		written = append(written, point{c.at(float64(s[0])), float64(s[2]) * perSecond, job})
+		read = append(read, point{c.at(float64(s[0])), perSecond(s[1]), job})
+		written = append(written, point{c.at(float64(s[0])), perSecond(s[2]), job})
 	}
 	c.metric("ci_machine_memory_bytes", memory)
 	c.metric("ci_machine_disk_read_bytes_per_second", read)
@@ -309,12 +308,11 @@ func (c *converter) totals() {
 		one("ci_job_peak_memory_bytes", float64(rec.Memory.Peak), group)
 		one("ci_job_total_memory_bytes", float64(rec.Memory.Total), group)
 	}
-	var cpu, rx float64
+	var all model.Stat
 	var duration, cpus, received, mem, read, written, activity, runDuration, runReceived []point
 	seen := map[string]int{}
 	for _, s := range c.rep.Steps {
-		cpu += float64(s.Stat.CPU) / 1e9
-		rx += float64(s.Stat.RX)
+		all.Add(s.Stat)
 		name := s.Name
 		if seen[s.Name]++; seen[s.Name] > 1 {
 			name = fmt.Sprintf("%s (%d)", s.Name, seen[s.Name])
@@ -350,8 +348,8 @@ func (c *converter) totals() {
 	start := float64(rec.StartedAt.UnixMicro()) / 1e6
 	one("ci_run_job_start_seconds", start, job)
 	one("ci_run_job_end_seconds", start+rec.Duration/1000, job)
-	one("ci_run_job_cpu_seconds", cpu, job)
-	one("ci_run_job_received_bytes", rx, job)
+	one("ci_run_job_cpu_seconds", float64(all.CPU)/1e9, job)
+	one("ci_run_job_received_bytes", float64(all.RX), job)
 	if c.hasMemory {
 		one("ci_run_job_peak_memory_bytes", float64(rec.Memory.Peak), job)
 	}
