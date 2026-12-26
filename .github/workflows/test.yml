@@ -39,6 +39,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: sudo python3 test/daemon.py "$AGENT"
       - if: ${{ !cancelled() }}
+        run: sudo python3 test/gitlab.py "$AGENT"
+      - if: ${{ !cancelled() }}
         run: sudo python3 test/containers.py "$AGENT"
       - if: ${{ !cancelled() }}
         run: sudo python3 test/pulls.py "$AGENT"

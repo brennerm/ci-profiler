@@ -21,7 +21,9 @@ var tools = map[string]string{
 	"go":      "build test mod install run generate vet tool",
 	"cargo":   "build test fetch install run clippy check fmt",
 	"docker":  "build buildx compose pull push run login exec",
-	"uv":      "sync pip run lock venv",
+	// GitLab Runner's own, in its helper container.
+	"gitlab-runner-helper": "artifacts-downloader artifacts-uploader cache-extractor cache-archiver",
+	"uv":                   "sync pip run lock venv",
 }
 
 // Options that take a separate value, which must not be read as a subcommand.

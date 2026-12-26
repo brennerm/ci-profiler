@@ -12,9 +12,11 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 #define ARGS_LEN 512
 #define FILE_LEN 128
 #define DNS_LEN 512
+#define JOB_LEN 24
 
-/* A tag identifies one direct child of the runner's worker and everything it
- * started. Tag 0 is everything else on the machine. */
+/* A tag identifies one direct child of the runner's worker, or on GitLab one run
+ * of a job's container, and everything it started. Tag 0 is everything else on
+ * the machine. */
 
 /* false: the agent has listed one worker, and everything else on the machine is
  * reported as tag 0. true: workers are found as they start, and only their
@@ -42,7 +44,7 @@ struct tinfo { __u64 ts; __u32 tag; __u32 state; __u64 disk_read, disk_written; 
 enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM, EV_PULL };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
-struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u16 pad; char file[FILE_LEN]; char args[ARGS_LEN]; };
+struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u16 pad; char job[JOB_LEN]; /* set when a GitLab job's container starts */ char file[FILE_LEN]; char args[ARGS_LEN]; };
 struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
@@ -94,7 +96,7 @@ struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 16384); __type
 enum { WORK_BUILD, WORK_IMAGE, WORK_PULL };
 struct build { struct owner o; __u32 server; __u32 what; };
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 1024); __type(key, __u64); __type(value, struct build); } builds SEC(".maps");
-struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 1); __type(key, __u32); __type(value, char[1024]); } scratch SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 2); __type(key, __u32); __type(value, char[1024]); } scratch SEC(".maps");
 
 static __always_inline void add(__u64 *p, __u64 v) { __sync_fetch_and_add(p, v); }
 
@@ -105,6 +107,17 @@ static __always_inline struct pkey key_of(struct task_struct *t)
 }
 
 static __always_inline struct stat *tag_stat(__u32 tag) { return bpf_map_lookup_elem(&tags, &tag); }
+
+/* Returns 0 if there are too many. */
+static __always_inline __u32 new_tag(void)
+{
+	struct stat zero = {};
+	__u32 tag = __sync_fetch_and_add(&next_tag, 1);
+	if (!bpf_map_update_elem(&tags, &tag, &zero, BPF_NOEXIST))
+		return tag;
+	add(&lost_tags, 1);
+	return 0;
+}
 
 static __always_inline struct stat *proc_stat(struct task_struct *t, __u32 tag)
 {
@@ -205,14 +218,8 @@ int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 
 	__u32 ppid = parent->tgid;
 	if (new_proc && bpf_map_lookup_elem(&workers, &ppid)) {
-		struct stat zero = {};
-		tag = __sync_fetch_and_add(&next_tag, 1);
-		if (bpf_map_update_elem(&tags, &tag, &zero, BPF_NOEXIST)) {
-			add(&lost_tags, 1);
-			tag = 0;
-		} else {
-			root = true;
-		}
+		tag = new_tag();
+		root = tag;
 	}
 	if (tag) {
 		struct tinfo init = { .ts = now, .tag = tag, .state = ST_RUNNABLE };
@@ -334,6 +341,42 @@ static __always_inline struct tinfo *set_tag(struct task_struct *p, struct tinfo
 	return ti;
 }
 
+/* Leaves the value of CI_JOB_ID in scratch 1, if it is among these variables. Not
+ * inlined or static, so that verifiers check the loop once, not for every way
+ * to get here. That would be too much for Linux 5.15. */
+__attribute__((noinline)) int find_job_id(unsigned long at, unsigned long end)
+{
+	__u32 one = 1; /* 0 is for programs that this can interrupt */
+	char *var = bpf_map_lookup_elem(&scratch, &one);
+	if (!var)
+		return 0;
+	for (int i = 0; i < 1024 && at < end; i++) { /* longer variables take several rounds */
+		long n = bpf_probe_read_user_str(var, 1024, (void *)at);
+		if (n <= 0)
+			return 0;
+		if (!__builtin_memcmp(var, "CI_JOB_ID=", 10))
+			return bpf_probe_read_user_str(var, JOB_LEN, (void *)(at + 10)) > 1;
+		at += n;
+	}
+	return 0;
+}
+
+/* GitLab Runner starts a job's containers with the job's variables. Reads the
+ * job's ID if p is the first process of such a container. */
+static __always_inline bool gitlab_job(struct task_struct *p, char id[JOB_LEN])
+{
+	struct pid_namespace *ns = BPF_CORE_READ(p, nsproxy, pid_ns_for_children);
+	if (!BPF_CORE_READ(ns, level) || BPF_CORE_READ(ns, child_reaper) != p)
+		return false;
+	if (!find_job_id(BPF_CORE_READ(p, mm, env_start), BPF_CORE_READ(p, mm, env_end)))
+		return false;
+	__u32 one = 1;
+	char *found = bpf_map_lookup_elem(&scratch, &one);
+	if (found)
+		__builtin_memcpy(id, found, JOB_LEN);
+	return found;
+}
+
 SEC("tp_btf/sched_process_exec")
 int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *bprm)
 {
@@ -358,6 +401,13 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 		left = true;
 		o.tag = 0;
 	}
+	char job[JOB_LEN] = {};
+	if (daemon_mode && !tag && gitlab_job(p, job)) {
+		tag = new_tag();
+		if (!tag)
+			return 0;
+		set_tag(p, ti, tag);
+	}
 	if (daemon_mode && !tag) {
 		/* A job can't pass for a worker, because its processes have a tag. */
 		static const char name[] = "Runner.Worker";
@@ -381,6 +431,7 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 	e->is_worker = worker;
 	e->left = left;
 	e->pad = 0;
+	__builtin_memcpy(e->job, job, sizeof(job));
 	__builtin_memset(&e->client, 0, sizeof(e->client));
 	if (o.tag)
 		e->client = o.client;

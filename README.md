@@ -11,7 +11,7 @@ The same agent can be deployed in three ways:
 | | Runs on | Records | Workflow changes | Report goes to |
 |---|---|---|---|---|
 | [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary, artifact, OpenTelemetry |
-| [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine | none | files on the machine, OpenTelemetry |
+| [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine, also [GitLab's](#gitlab-runner) | none | files on the machine, OpenTelemetry |
 | [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | files on the node, OpenTelemetry |
 
 You choose which of these [outputs](#outputs) to use.
@@ -118,6 +118,16 @@ make vm-remove REPO=you/repo  # takes the runner off GitHub and deletes the VM
 ```
 
 Don't attach a self-hosted runner to a public repository permanently: pull requests can run code on it.
+
+### GitLab Runner
+
+The same service recognises jobs of GitLab Runner's Docker executor, without any setting or token. Instead of steps, reports have the stages of GitLab's job log, such as `get_sources`, `step_script` and `upload_artifacts`, and one entry per service container.
+
+- The agent must run on the machine that runs the containers, which isn't always the one with GitLab Runner.
+- Reports appear 10 seconds after a job's last container ends. If an autoscaler deletes the machine before that, they are lost.
+- With Docker-in-Docker, everything it runs counts for its service container, not for `step_script`.
+- Images that the runner pulls for a job aren't in its report.
+- Other executors, such as shell and Kubernetes, and runners with `pid_mode = "host"` aren't supported.
 
 ## Kubernetes
 
@@ -248,8 +258,8 @@ The agent retries for up to a minute, or 20 seconds if it has to stop. After tha
 The agent runs as root, because loading eBPF requires it. Artifacts of public repositories are public, so the report leaves out raw arguments and environment variables:
 
 - **Commands:** a known tool with its subcommand (`npm ci`), or the program's name, plus the script's file name for interpreters (`node install.js`).
-- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps.
-- **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit.
+- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps, or `CI_JOB_ID` on GitLab.
+- **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit. On GitLab, the same about the pipeline.
 - **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
