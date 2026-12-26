@@ -1,6 +1,7 @@
 package report
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -72,6 +73,36 @@ func TestBuild(t *testing.T) {
 		"400.0 MB |", "300.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+}
+
+// A step that keeps one core busy uses one core, wherever it starts and ends between two samples.
+func TestStepEdges(t *testing.T) {
+	for _, c := range []struct {
+		offset, start, end float64
+		background         bool // that goes on after the step
+	}{
+		{0, 0, 1000, false}, {0, 37, 1037, false}, {0, 90, 1080, false}, {0, 10, 30, false}, {43, 20, 1250, false}, {43, 43, 1143, false},
+		{0, 37, 1037, true}, {43, 90, 1120, true},
+	} {
+		tag := model.Tag{ID: 1, Action: "__run", EnvOK: true, Start: c.start, End: c.end}
+		busyUntil := c.end
+		if c.background {
+			busyUntil += 500
+		}
+		for at, next := c.start, c.offset; at < busyUntil; next += 100 {
+			if next <= at {
+				continue
+			}
+			tag.Slices = append(tag.Slices, model.Slice{uint64(1000 * (min(next, busyUntil) - at))})
+			at = next
+		}
+		rec := &model.Recording{CPUs: 4, SliceMS: 100, SliceOffset: c.offset, Duration: 5000, Tags: []model.Tag{tag},
+			Procs: []model.Proc{{Parent: -1, Tag: 1, Start: c.start, End: c.end, Label: "bash (step script)", Exec: true}}}
+		s := Build(rec, nil, "42", "").Steps[0]
+		if math.Abs(s.Cores-1) > 1e-6 || math.Abs(s.Time.CPU-(c.end-c.start)) > 1e-6 {
+			t.Errorf("%+v: got %.3f cores, %+v", c, s.Cores, s.Time)
 		}
 	}
 }
