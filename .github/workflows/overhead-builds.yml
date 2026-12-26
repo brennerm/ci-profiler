@@ -1,0 +1,57 @@
+# Builds a large project with and without the agent. Takes about an hour, so it's only started by hand.
+name: Overhead of large builds
+on:
+  workflow_dispatch:
+    inputs:
+      rounds: { description: "Rounds per VM, each with two builds", default: "1" }
+      target: { description: "Make target, to build less", default: "" }
+permissions: { contents: read }
+
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.26", check-latest: true }
+      - name: Install clang and libbpf's headers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-19 llvm-19 libbpf-dev
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - run: make build
+      - uses: actions/upload-artifact@v7
+        with: { name: agent, path: bin/ }
+
+  builds:
+    needs: agent
+    # More rounds in the same time. VMs differ, but each one compares only its own builds.
+    strategy: { fail-fast: false, matrix: { vm: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ROUNDS: ${{ inputs.rounds }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: agent, path: bin }
+      - run: chmod +x bin/*
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libgmp-dev libmpfr-dev libmpc-dev
+      - run: sudo python3 test/overhead_builds.py run bin/agent-linux-amd64 "$RUNNER_TEMP/builds" result.json "$ROUNDS" ${{ matrix.vm }} "$TARGET"
+      - uses: actions/upload-artifact@v7
+        with: { name: "result-${{ matrix.vm }}", path: result.json }
+
+  compare:
+    needs: builds
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { pattern: "result-*", path: results }
+      - run: |
+          set -o pipefail
+          python3 test/overhead_builds.py compare results/*/result.json | tee -a "$GITHUB_STEP_SUMMARY"
