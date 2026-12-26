@@ -97,7 +97,8 @@ for n in (1, 2):
     burn, fetch = r["steps"]
     # On a busy machine, it also waits for a CPU. Both together are all it does.
     cpu, wait = (burn["stat"][k] / 1e6 / (burn["end_ms"] - burn["start_ms"]) for k in ("cpu_ns", "runq_ns"))
-    check(f"job {n}: CPU time", 0.9 < cpu + wait < 1.1 and cpu > 0.3, f"{cpu:.2f} cores, waiting for {wait:.2f}")
+    check(f"job {n}: CPU time", 0.9 < cpu + wait < 1.1 and cpu > 0.3, f"{cpu:.3f} cores, waiting for {wait:.3f}")
+    check(f"job {n}: samples add up to the CPU time", abs(burn["avg_cores"] - cpu) < 0.02, f"{burn['avg_cores']:.3f} cores")
     rx = fetch["stat"]["rx"]
     check(f"job {n}: download", n * 1e6 <= rx <= n * 1e6 * 1.03 + 20000, rx)
     mem = fetch["mem_peak"] / (1 << 20)

@@ -44,6 +44,11 @@ func TestTicks(t *testing.T) {
 			t.Errorf("%d: got %d, want %d", ts, got, want)
 		}
 	}
+	for ts, want := range map[uint64]float64{4e6: 1, 5e6: 0, 7e6: 8, 15e6: 0, 32.5e6: 2.5} {
+		if got := r.offset(ts); got != want {
+			t.Errorf("offset %d: got %v, want %v", ts, got, want)
+		}
+	}
 }
 
 // decode must agree with encoding/binary, which has no use for the layout in memory.

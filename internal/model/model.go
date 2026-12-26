@@ -148,8 +148,11 @@ type Recording struct {
 	StartedAt time.Time         `json:"started_at"`
 	Duration  float64           `json:"duration_ms"`
 	SliceMS   float64           `json:"slice_ms"`
-	AgentCPU  uint64            `json:"agent_cpu_ns"`
-	Untagged  Stat              `json:"untagged"`
+	// Samples were taken this long after the job's start, and every SliceMS from
+	// there. A tag starts between two of them, so its first interval is shorter.
+	SliceOffset float64 `json:"slice_offset_ms"`
+	AgentCPU    uint64  `json:"agent_cpu_ns"`
+	Untagged    Stat    `json:"untagged"`
 	// Commands of image builds left out because steps built at the same time.
 	SharedBuilds uint64 `json:"shared_builds,omitempty"`
 	// Bytes Docker downloaded while it worked for several steps.
