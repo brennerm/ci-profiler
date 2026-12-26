@@ -277,7 +277,11 @@ func (r *recorder) load(daemon bool) error {
 	if err := spec.Variables[bpfVarHasPrevState].Set(hasPrevState()); err != nil {
 		return err
 	}
-	if err := spec.Variables[bpfVarHasNonblock].Set(hasNonblock()); err != nil {
+	args, err := recvArgs()
+	if err != nil {
+		return err
+	}
+	if err := spec.Variables[bpfVarRecvArgs].Set(args); err != nil {
 		return err
 	}
 	if err := spec.LoadAndAssign(&r.objs, nil); err != nil {
@@ -1108,16 +1112,19 @@ func hasPrevState() bool {
 	return !ok || len(f.Params) > 4
 }
 
-// hasNonblock says whether tcp_recvmsg has the argument that Linux 5.19 removed.
-func hasNonblock() bool {
+// recvArgs returns how many arguments the kernel's tcp_recvmsg has.
+func recvArgs() (uint32, error) {
 	k, err := btf.LoadKernelSpec()
 	if err != nil {
-		return false
+		return 0, err
 	}
 	var f *btf.Func
-	if k.TypeByName("tcp_recvmsg", &f) != nil {
-		return false
+	if err := k.TypeByName("tcp_recvmsg", &f); err != nil {
+		return 0, err
 	}
 	p, ok := f.Type.(*btf.FuncProto)
-	return ok && len(p.Params) == 6
+	if !ok || len(p.Params) < 4 || len(p.Params) > 6 {
+		return 0, fmt.Errorf("this kernel's tcp_recvmsg is unknown: %v", f.Type)
+	}
+	return uint32(len(p.Params)), nil
 }
