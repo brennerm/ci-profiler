@@ -41,6 +41,8 @@ for b in BURNS:
 open(f"{tmp}/Dockerfile", "w").write("FROM alpine\nCOPY *.sh /\n")
 build = lambda b, extra="": f"printf 'FROM {IMAGE}\\nRUN sh /burn-{b}.sh\\n' > {b}.df; docker buildx build --no-cache --progress plain -f {b}.df {extra} ."
 subprocess.run(["docker", "build", "-q", "-t", IMAGE, tmp], check=True, stdout=subprocess.DEVNULL)
+# What the builder below runs in. Over 100 MB, which can take longer than a step may.
+subprocess.run(["docker", "pull", "-q", "moby/buildkit:buildx-stable-1"], check=True, stdout=subprocess.DEVNULL)
 # Started before the recording, so it belongs to no step.
 other = subprocess.Popen(["bash", "-c", f"read; docker run --rm {IMAGE} sh /burn-other.sh"], stdin=subprocess.PIPE)
 
