@@ -229,9 +229,10 @@ By default, nothing is sent anywhere except to the job's own summary and artifac
 
 ## Viewing profiles in Grafana
 
-This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, disk, downloads and waiting.
+This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded, with the agent from `make build`. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, disk, downloads and waiting.
 
 ```sh
+make build                      # once
 make viz
 gh run download <run id> -p 'ci-profile-*' -D reports
 make viz-load REPORTS=reports   # prints a link per job
