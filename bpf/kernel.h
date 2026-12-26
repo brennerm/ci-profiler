@@ -66,6 +66,13 @@ struct iov_iter___old { const struct iovec *iov; } CORE; /* before Linux 6.4 */
 struct iov_iter { __u8 iter_type; const struct iovec *__iov; void *ubuf; } CORE;
 struct msghdr { struct iov_iter msg_iter; } CORE;
 
+/* Goes through all tasks, since Linux 6.7. */
+struct bpf_iter_task { __u64 opaque[3]; } __attribute__((aligned(8)));
+extern int bpf_iter_task_new(struct bpf_iter_task *it, struct task_struct *task, unsigned int flags) __attribute__((section(".ksyms"), weak));
+extern struct task_struct *bpf_iter_task_next(struct bpf_iter_task *it) __attribute__((section(".ksyms"), weak));
+extern void bpf_iter_task_destroy(struct bpf_iter_task *it) __attribute__((section(".ksyms"), weak));
+enum { ALL_THREADS = 1 };
+
 struct seq_file;
 struct bpf_iter_meta { struct seq_file *seq; } CORE;
 struct bpf_iter__task { struct bpf_iter_meta *meta; struct task_struct *task; } CORE;

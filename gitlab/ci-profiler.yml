@@ -1,0 +1,13 @@
+# Profiles a job on GitLab.com's hosted runners, or on any runner with the Docker
+# executor and privileged = true. Include this file, and add "extends: .ci-profiler" to the job.
+.ci-profiler:
+  services:
+    # First, so that it sees the other services start.
+    - name: ghcr.io/brennerm/ci-profiler:latest
+      command: [gitlab]
+  after_script:
+    - sh "$CI_BUILDS_DIR/.ci-profiler/finish"
+  artifacts:
+    when: always
+    paths: [ci-profile/]
+    expire_in: 1 week

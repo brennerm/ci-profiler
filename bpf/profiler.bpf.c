@@ -24,6 +24,8 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 volatile const bool daemon_mode;
 /* Whether sched_switch passes the state, as it does since Linux 5.18 or so. */
 volatile const bool has_prev_state = true;
+/* The agent is in a container and doesn't share the machine's process IDs. */
+volatile const bool in_container;
 
 struct stat {
 	__u64 cpu, runq, io, sleep; /* ns, summed over threads */
@@ -44,7 +46,7 @@ struct tinfo { __u64 ts; __u32 tag; __u32 state; __u64 disk_read, disk_written; 
 enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM, EV_PULL };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
-struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u16 pad; char job[JOB_LEN]; /* set when a GitLab job's container starts */ char file[FILE_LEN]; char args[ARGS_LEN]; };
+struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u8 job_token, pad; char job[JOB_LEN]; /* set when a GitLab job's container starts */ char file[FILE_LEN]; char args[ARGS_LEN]; };
 struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
@@ -96,7 +98,7 @@ struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 16384); __type
 enum { WORK_BUILD, WORK_IMAGE, WORK_PULL };
 struct build { struct owner o; __u32 server; __u32 what; };
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 1024); __type(key, __u64); __type(value, struct build); } builds SEC(".maps");
-struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 2); __type(key, __u32); __type(value, char[1024]); } scratch SEC(".maps");
+struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY); __uint(max_entries, 3); __type(key, __u32); __type(value, char[1024]); } scratch SEC(".maps");
 
 static __always_inline void add(__u64 *p, __u64 v) { __sync_fetch_and_add(p, v); }
 
@@ -341,40 +343,47 @@ static __always_inline struct tinfo *set_tag(struct task_struct *p, struct tinfo
 	return ti;
 }
 
-/* Leaves the value of CI_JOB_ID in scratch 1, if it is among these variables. Not
- * inlined or static, so that verifiers check the loop once, not for every way
- * to get here. That would be too much for Linux 5.15. */
-__attribute__((noinline)) int find_job_id(unsigned long at, unsigned long end)
+/* What a container's variables say about its job. */
+struct ci_job { char id[JOB_LEN]; __u8 token; /* has the job's token, which GitLab Runner doesn't give to services */ };
+
+/* Leaves a struct ci_job in scratch 2, without ID if these variables have none.
+ * Not inlined or static, so that verifiers check the loop once, not for every
+ * way to get here. That would be too much for Linux 5.15. */
+__attribute__((noinline)) int find_job(unsigned long at, unsigned long end)
 {
-	__u32 one = 1; /* 0 is for programs that this can interrupt */
+	__u32 one = 1, two = 2; /* 0 is for programs that this can interrupt */
 	char *var = bpf_map_lookup_elem(&scratch, &one);
-	if (!var)
+	struct ci_job *job = bpf_map_lookup_elem(&scratch, &two);
+	if (!var || !job)
 		return 0;
+	__builtin_memset(job, 0, sizeof(*job));
 	for (int i = 0; i < 1024 && at < end; i++) { /* longer variables take several rounds */
 		long n = bpf_probe_read_user_str(var, 1024, (void *)at);
 		if (n <= 0)
-			return 0;
+			break;
 		if (!__builtin_memcmp(var, "CI_JOB_ID=", 10))
-			return bpf_probe_read_user_str(var, JOB_LEN, (void *)(at + 10)) > 1;
+			bpf_probe_read_user_str(job->id, JOB_LEN, (void *)(at + 10));
+		else if (!__builtin_memcmp(var, "CI_JOB_TOKEN=", 13))
+			job->token = 1;
 		at += n;
 	}
 	return 0;
 }
 
-/* GitLab Runner starts a job's containers with the job's variables. Reads the
- * job's ID if p is the first process of such a container. */
-static __always_inline bool gitlab_job(struct task_struct *p, char id[JOB_LEN])
+/* GitLab Runner starts a job's containers with the job's variables. Reads them
+ * if p is the first process of such a container. */
+static __always_inline bool gitlab_job(struct task_struct *p, struct ci_job *job)
 {
 	struct pid_namespace *ns = BPF_CORE_READ(p, nsproxy, pid_ns_for_children);
 	if (!BPF_CORE_READ(ns, level) || BPF_CORE_READ(ns, child_reaper) != p)
 		return false;
-	if (!find_job_id(BPF_CORE_READ(p, mm, env_start), BPF_CORE_READ(p, mm, env_end)))
+	find_job(BPF_CORE_READ(p, mm, env_start), BPF_CORE_READ(p, mm, env_end));
+	__u32 two = 2;
+	struct ci_job *found = bpf_map_lookup_elem(&scratch, &two);
+	if (!found || !found->id[0])
 		return false;
-	__u32 one = 1;
-	char *found = bpf_map_lookup_elem(&scratch, &one);
-	if (found)
-		__builtin_memcpy(id, found, JOB_LEN);
-	return found;
+	*job = *found;
+	return true;
 }
 
 SEC("tp_btf/sched_process_exec")
@@ -401,8 +410,8 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 		left = true;
 		o.tag = 0;
 	}
-	char job[JOB_LEN] = {};
-	if (daemon_mode && !tag && gitlab_job(p, job)) {
+	struct ci_job job = {};
+	if (daemon_mode && !tag && gitlab_job(p, &job)) {
 		tag = new_tag();
 		if (!tag)
 			return 0;
@@ -431,7 +440,8 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 	e->is_worker = worker;
 	e->left = left;
 	e->pad = 0;
-	__builtin_memcpy(e->job, job, sizeof(job));
+	e->job_token = job.token;
+	__builtin_memcpy(e->job, job.id, sizeof(job.id));
 	__builtin_memset(&e->client, 0, sizeof(e->client));
 	if (o.tag)
 		e->client = o.client;
@@ -548,23 +558,38 @@ int BPF_PROG(on_exit_mem, struct task_struct *t, int group_dead)
 	return 0;
 }
 
+static __always_inline void write_mem(struct seq_file *seq, struct task_struct *t)
+{
+	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
+	if (!ti || !ti->tag)
+		return;
+	count_disk(t, ti);
+	if (t->pid != t->tgid)
+		return;
+	struct mm_struct *mm = BPF_CORE_READ(t, mm);
+	if (!mm)
+		return;
+	struct mem m = { .p = key_of(t), .tag = ti->tag, .pages = own_pages(mm) };
+	bpf_seq_write(seq, &m, sizeof(m));
+}
+
 SEC("iter/task")
 int on_mem(struct bpf_iter__task *ctx)
 {
 	struct task_struct *t = ctx->task;
-	if (!t)
+	if (t) {
+		write_mem(ctx->meta->seq, t);
 		return 0;
-	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
-	if (!ti || !ti->tag)
+	}
+	/* The end. In a container, that were only the container's own tasks.
+	 * shortcut: about 800 processes fit, use a map if jobs have more. */
+	if (!in_container || !bpf_iter_task_new)
 		return 0;
-	count_disk(t, ti);
-	if (t->pid != t->tgid)
-		return 0;
-	struct mm_struct *mm = BPF_CORE_READ(t, mm);
-	if (!mm)
-		return 0;
-	struct mem m = { .p = key_of(t), .tag = ti->tag, .pages = own_pages(mm) };
-	bpf_seq_write(ctx->meta->seq, &m, sizeof(m));
+	struct bpf_iter_task it;
+	bpf_iter_task_new(&it, 0, ALL_THREADS);
+	while ((t = bpf_iter_task_next(&it)))
+		write_mem(ctx->meta->seq, t);
+	bpf_iter_task_destroy(&it);
 	return 0;
 }
 
