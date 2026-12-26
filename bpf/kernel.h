@@ -23,6 +23,9 @@ struct ns_common { unsigned int inum; } CORE;
 struct mnt_namespace { struct ns_common ns; } CORE;
 struct nsproxy { struct mnt_namespace *mnt_ns; } CORE;
 struct task_io_accounting { __u64 read_bytes, write_bytes; } CORE;
+struct hlist_node { struct hlist_node *next; } CORE;
+struct hlist_head { struct hlist_node *first; } CORE;
+struct pid { struct hlist_head tasks[2]; } CORE; /* by PID, by process */
 struct task_struct {
 	int pid, tgid;
 	char comm[16];
@@ -36,6 +39,7 @@ struct task_struct {
 	struct mm_struct *mm;
 	struct task_io_accounting ioac;
 	struct nsproxy *nsproxy;
+	struct hlist_node pid_links[2];
 } CORE;
 struct linux_binprm { const char *filename; } CORE;
 
@@ -50,7 +54,7 @@ struct rtnl_link_ops { const char *kind; } CORE;
 struct net_device { const struct rtnl_link_ops *rtnl_link_ops; } CORE;
 struct dst_entry { struct net_device *dev; } CORE;
 struct rtable { struct dst_entry dst; __u8 rt_uses_gateway; } CORE;
-struct sock { struct sock_common __sk_common; struct dst_entry *sk_dst_cache; } CORE;
+struct sock { struct sock_common __sk_common; struct dst_entry *sk_dst_cache; struct pid *sk_peer_pid; } CORE;
 struct unix_sock { struct sock sk; struct sock *peer; } CORE;
 struct socket { struct sock *sk; } CORE;
 

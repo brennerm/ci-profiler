@@ -73,7 +73,8 @@ func daemon(args []string) error {
 }
 
 func save(ctx context.Context, client *github.Client, out string, rec *model.Recording) (string, error) {
-	id := "unknown-" + rec.StartedAt.Format("20060102-150405.000")
+	// Down to nanoseconds, because jobs of several runners can start together.
+	id := "unknown-" + rec.StartedAt.Format("20060102-150405.000000000")
 	var job *steps.Job
 	if rec.GitHub != nil {
 		found, err := client.FindJob(ctx, rec.GitHub, rec.StartedAt)

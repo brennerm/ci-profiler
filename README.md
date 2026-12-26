@@ -127,7 +127,7 @@ kubectl -n ci-profiler rollout restart ds/ci-profiler   # reads the new token
 - The manifest creates the namespace `ci-profiler`, which allows privileged pods, and tolerates all taints. Add a `nodeSelector` to run it on runner nodes only.
 - Reports stay on the node that ran the job, and old ones are not deleted.
 - Nodes must be real or virtual machines. In kind, or k3s in a container, the agent can't look up the process IDs that eBPF reports.
-- Tested with ARC 0.15.1 in its default mode. Its `dind` mode is untested.
+- Tested with ARC 0.15.1 in its default mode. For its `dind` mode, only with simulated runners next to real `docker:dind` sidecars.
 - Jobs that run while the agent starts or is updated are lost, also on new nodes.
 - What a job fetches from a service in the cluster counts as a download, under the service's name.
 - Steps that ARC runs in separate pods (`containerMode: kubernetes`) aren't recorded, because they don't descend from the runner.
@@ -155,7 +155,7 @@ kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the to
 - Linux VMs only (x86-64 and ARM64): GitHub-hosted `ubuntu-*`, but not `ubuntu-slim`, and not jobs with `container:`.
 - Nothing before the profiler's own step is recorded.
 - The CPU and disk use of Docker's own services, such as for unpacking images, shows as "not matched".
-- What Docker downloads is left out while it pulls or builds for several steps or jobs at once. The report says how much that was.
+- What a Docker service downloads is left out while it pulls or builds for several steps or jobs at once. Services of their own, as in ARC's `dind` mode, are told apart. The report says how much that was.
 - Docker's service also fetches a little for itself, such as signature data (tens of kB), which can count for a step that pulls at that moment.
 - If something outside the job pulls images through Docker's TCP port or a tool the profiler can't see, its bytes may count for a step that pulls at the same moment. The report warns if a pull's bytes don't fit the size of its layers.
 - Commands of image builds are left out if several steps or jobs build with the same builder at the same time, because nobody can tell them apart from outside. The report says so.

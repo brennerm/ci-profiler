@@ -86,8 +86,9 @@ struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 4096); __type(
 /* Who created a container, or a command in one with docker exec. */
 struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, 16384); __type(key, struct docker_id); __type(value, struct owner); } ids SEC(".maps");
 /* Requests that Docker is working on now and may use the network for, by
- * socket or PID. server is 0 for Docker's own service, or the mount namespace
- * of a BuildKit container. */
+ * socket or PID. server is the PID of Docker's service, as there can be several
+ * (one in each runner pod), or the mount namespace of a BuildKit container. It is
+ * 0 if something else opened Docker's socket, which is systemd on most machines. */
 enum { WORK_BUILD, WORK_IMAGE, WORK_PULL };
 struct build { struct owner o; __u32 server; __u32 what; };
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 1024); __type(key, __u64); __type(value, struct build); } builds SEC(".maps");
@@ -242,10 +243,10 @@ static __always_inline bool is_hex(const char *s)
 
 #define COMM_IS(comm, name) (!__builtin_memcmp(comm, name, sizeof(name)))
 
-struct sole { __u32 server; int found; bool shared, clients, only_builds; struct owner o; };
+struct sole { __u32 server; int found; bool shared, clients, only_builds, docker; struct owner o; };
 static long find_build(void *map, __u64 *key, struct build *b, struct sole *s)
 {
-	if (b->server != s->server || (s->only_builds && b->what != WORK_BUILD))
+	if ((b->server != s->server && !(s->docker && !b->server)) || (s->only_builds && b->what != WORK_BUILD))
 		return 0;
 	if (s->found && b->o.tag != s->o.tag)
 		s->shared = true;
@@ -292,6 +293,10 @@ static __always_inline bool find_owner(struct task_struct *p, struct owner *o)
 		s.server = mnt_ns(p);
 	else if (!COMM_IS(parent, "dockerd") || !COMM_IS(comm, "runc"))
 		return false;
+	else {
+		s.server = BPF_CORE_READ(p, real_parent, tgid);
+		s.docker = true;
+	}
 	bpf_for_each_map_elem(&builds, find_build, &s, 0);
 	if (s.shared) {
 		add(&shared_builds, 1);
@@ -587,8 +592,21 @@ static __always_inline void end_work(__u64 key, struct build *b)
 	bpf_map_delete_elem(&builds, &key);
 }
 
+/* The PID of Docker's service at the other end of a client's socket, or 0 if
+ * the process that opened the socket for connections isn't one. */
+static __always_inline __u32 docker_of(struct sock *sk)
+{
+	struct hlist_node *n = BPF_CORE_READ(sk, sk_peer_pid, tasks[1].first);
+	if (!n)
+		return 0;
+	struct task_struct *t = (void *)n - bpf_core_field_offset(struct task_struct, pid_links[1]);
+	char comm[16];
+	BPF_CORE_READ_STR_INTO(&comm, t, comm);
+	return COMM_IS(comm, "dockerd") ? BPF_CORE_READ(t, tgid) : 0;
+}
+
 /* Notes requests that work with images: POST /v1.57/images/create?fromImage=... */
-static __always_inline void image_request(__u64 key, struct msghdr *msg, __u64 len, struct owner *o)
+static __always_inline void image_request(__u64 key, struct sock *sk, struct msghdr *msg, __u64 len, struct owner *o)
 {
 	__u32 zero = 0;
 	char *buf = bpf_map_lookup_elem(&scratch, &zero);
@@ -602,7 +620,7 @@ static __always_inline void image_request(__u64 key, struct msghdr *msg, __u64 l
 				at = i + 1;
 				break;
 			}
-	struct build b = { .o = *o };
+	struct build b = { .o = *o, .server = docker_of(sk) };
 	if (!__builtin_memcmp(buf + at, "images/create?", 14))
 		b.what = WORK_PULL;
 	else if (!__builtin_memcmp(buf + at, "images/", 7) || !__builtin_memcmp(buf + at, "build?", 6))
@@ -675,10 +693,10 @@ int BPF_PROG(on_unix_send, struct socket *sock, struct msghdr *msg, __u64 len)
 		struct owner o = { .tag = ti ? ti->tag : 0, .client = key_of(t) };
 		bpf_map_update_elem(&posts, &key, &o, BPF_ANY);
 		if (!__builtin_memcmp(start, "POST /session ", 14)) { /* open for as long as the build runs */
-			struct build b = { .o = o };
+			struct build b = { .o = o, .server = docker_of(sk) };
 			bpf_map_update_elem(&builds, &key, &b, BPF_ANY);
 		} else {
-			image_request(key, msg, len, &o);
+			image_request(key, sk, msg, len, &o);
 		}
 		return 0;
 	}
@@ -731,6 +749,8 @@ static __always_inline __u32 download_for(struct task_struct *t, __u64 bytes, st
 		s.server = mnt_ns(t);
 		k->via = VIA_BUILDKITD;
 	} else if (COMM_IS(comm, "dockerd")) {
+		s.server = t->tgid;
+		s.docker = true;
 		k->via = VIA_DOCKERD;
 	} else {
 		return 0;
