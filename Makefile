@@ -12,7 +12,7 @@ CLIENT := -v /var/run/docker.sock:/var/run/docker.sock -v $(shell command -v doc
 # Real eBPF: root, and the host's processes and cgroups.
 ROOT := $(CONTAINER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(CLIENT) $(IMAGE) sh -ec
 
-.PHONY: image generate check build action test overhead viz viz-load viz-stop vm vm-runner vm-watch vm-remove agent-image k3s k3s-test k3s-remove
+.PHONY: image generate check build action test overhead overhead-builds viz viz-load viz-stop vm vm-runner vm-watch vm-remove agent-image k3s k3s-test k3s-remove
 image:
 	mkdir -p $(CACHE)
 	docker build -t $(IMAGE) -f Dockerfile.dev .
@@ -31,6 +31,10 @@ test: check build
 	$(ROOT) 'python3 test/pulls.py bin/agent-linux-amd64'
 overhead: build
 	$(ROOT) 'python3 test/overhead.py bin/agent-linux-amd64'
+# Takes an hour or more. Quick try: make overhead-builds ROUNDS=1 TARGET=...
+ROUNDS := 5
+overhead-builds: build
+	$(ROOT) 'python3 test/overhead_builds.py run bin/agent-linux-amd64 /cache/overhead-builds /tmp/r.json $(ROUNDS) 0 $(TARGET); python3 test/overhead_builds.py compare /tmp/r.json'
 
 # Grafana, Tempo and Prometheus on this machine: http://localhost:3000/d/ci-job
 # GRAFANA_BIND=0.0.0.0 in viz/.env opens Grafana to the local network, without a login.
