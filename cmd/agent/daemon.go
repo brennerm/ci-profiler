@@ -92,10 +92,7 @@ func daemon(args []string) error {
 // them too. For GitLab, everything is in the recording.
 func build(ctx context.Context, client *github.Client, rec *model.Recording) *report.Report {
 	if rec.GitLab != nil {
-		rep := report.Build(rec, nil, rec.GitLab["CI_JOB_ID"], "")
-		rep.Run = report.RunFromGitLab(rec.GitLab)
-		rep.JobName = cmp.Or(rec.GitLab["CI_JOB_NAME"], "unknown job")
-		return rep
+		return buildGitLab(rec)
 	}
 	id := "unknown-" + rec.StartedAt.Format("20060102-150405.000")
 	var job *steps.Job

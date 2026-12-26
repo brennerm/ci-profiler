@@ -21,7 +21,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fail(fmt.Errorf("usage: agent record|report|export|daemon [flags]"))
+		fail(fmt.Errorf("usage: agent record|report|export|daemon|gitlab [flags]"))
 	}
 	switch os.Args[1] {
 	case "record":
@@ -30,6 +30,8 @@ func main() {
 		fail(makeReport(os.Args[2:]))
 	case "export":
 		fail(export(os.Args[2:]))
+	case "gitlab":
+		fail(gitlab(os.Args[2:]))
 	case "daemon":
 		fail(daemon(os.Args[2:]))
 	default:

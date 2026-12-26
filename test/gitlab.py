@@ -1,6 +1,7 @@
-"""Lets a real GitLab Runner with the Docker executor run two jobs at once, from a
-fake GitLab, and checks that the daemon recognises them. Needs root and Docker."""
-import http.server, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+"""Lets a real GitLab Runner with the Docker executor run three jobs at once, from a
+fake GitLab, and checks that the daemon recognises them. One of them also has the
+agent as a service, as on GitLab.com. Needs root and Docker."""
+import http.server, io, json, os, platform, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, zipfile
 
 AGENT = os.path.abspath(sys.argv[1])
 SECRET = "hunter2-do-not-leak"
@@ -19,7 +20,12 @@ def docker(*args, **kw):
     return subprocess.run(["docker", *args], capture_output=True, text=True, **kw)
 
 
-HASH = {501: "md5sum", 502: "sha1sum"}
+HASH = {501: "md5sum", 502: "sha1sum", 503: "sha256sum"}
+HOSTED, IMAGE = 503, "ci-profiler:test"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+template = open(f"{ROOT}/gitlab/ci-profiler.yml").read()
+SERVICES = {501: [{"name": "alpine", "command": ["sleep", "100"]}], HOSTED: [{"name": IMAGE, "command": re.search(r"command: \[(.*)\]", template)[1].split(", ")}]}
+DOWNLOAD = "wget -qO /dev/null 'https://speed.cloudflare.com/__down?bytes=1000000'"
 
 
 def job(n):
@@ -34,17 +40,17 @@ def job(n):
                       var("CI_JOB_NAME", f"job {n}"), var("CI_PROJECT_PATH", "g/p"), var("CI_CONFIG_PATH", ".gitlab-ci.yml"), var("CI_PIPELINE_ID", "7"),
                       var("CI_PIPELINE_SOURCE", "push"), var("CI_PIPELINE_URL", "https://gitlab.example.com/g/p/-/pipelines/7"),
                       var("CI_COMMIT_REF_NAME", "main"), var("CI_COMMIT_SHA", "a" * 40), var("GIT_STRATEGY", "none")],
-        "steps": [{"name": "script", "script": [f"timeout 2 {HASH[n]} /dev/zero || true", "echo hi > result"], "timeout": 300, "when": "on_success"},
-                  {"name": "after_script", "script": ["sleep 0.3"], "timeout": 300, "when": "always"}],
+        "steps": [{"name": "script", "script": [f"timeout 2 {HASH[n]} /dev/zero || true", "echo hi > result"] + [DOWNLOAD] * (n == HOSTED), "timeout": 300, "when": "on_success"},
+                  {"name": "after_script", "script": ["sleep 0.3"] + re.findall(r"- (sh .*)", template) * (n == HOSTED), "timeout": 300, "when": "always"}],
         "image": {"name": "alpine"},
-        "services": [{"name": "alpine", "command": ["sleep", "100"]}] if n == 501 else [],
-        "artifacts": [{"name": "a", "paths": ["result"], "when": "always", "artifact_type": "archive", "artifact_format": "zip"}],
+        "services": SERVICES.get(n, []),
+        "artifacts": [{"name": "a", "paths": ["result", "ci-profile/"], "when": "always", "artifact_type": "archive", "artifact_format": "zip"}],
         "features": {"trace_sections": True},
     }
 
 
-todo = [job(501), job(502)]
-log, states = {}, {}
+todo = [job(n) for n in HASH]
+log, states, artifacts = {}, {}, {}
 
 
 class GitLab(http.server.BaseHTTPRequestHandler):
@@ -69,6 +75,7 @@ class GitLab(http.server.BaseHTTPRequestHandler):
             code, headers = 202, {"Range": f"0-{len(log[n])}", "Job-Status": "running"}
         elif path.endswith("/artifacts"):
             code = 201
+            artifacts[path.split("/")[2]] = body[body.index(b"PK"):]
         elif self.command == "PUT":
             states[path.split("/")[2]] = json.loads(body).get("state")
         reply = json.dumps(reply).encode() if reply is not None else b""
@@ -95,6 +102,10 @@ others = [f"{NAME}-runner", f"{NAME}-old", f"{NAME}-unrelated"]
 docker("rm", "-f", *others)
 for image in "alpine", "gitlab/gitlab-runner":
     docker("pull", "-q", image, check=True)
+arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+os.mkdir(f"{tmp}/image")
+shutil.copy(AGENT, f"{tmp}/image/agent-linux-{arch}")
+docker("build", "-t", IMAGE, "--build-arg", f"TARGETARCH={arch}", "-f", f"{ROOT}/kubernetes/Dockerfile", f"{tmp}/image", check=True)
 docker("run", "-d", "--rm", "--name", others[1], "-e", "CI_JOB_ID=500", "alpine", "sleep", "100", check=True)
 
 with open(f"{tmp}/log", "w") as f:
@@ -107,8 +118,8 @@ try:
     docker("run", "-d", "--rm", "--name", others[2], "-e", "NOT_CI_JOB_ID=9", "alpine", "timeout", "20", "sha512sum", "/dev/zero", check=True)
     docker("run", "--rm", "-e", "CI_JOB_ID=500", "alpine", "true", check=True)
     docker("run", "--rm", "-e", "CI_JOB_ID=../../x", "alpine", "true", check=True)
-    docker("run", "--rm", "-e", "CI_JOB_ID=503", "alpine", "true", check=True)  # not from a runner
-    config = f"""concurrent = 2
+    docker("run", "--rm", "-e", "CI_JOB_ID=504", "alpine", "true", check=True)  # not from a runner
+    config = f"""concurrent = 3
 check_interval = 1
 [[runners]]
   name = "test"
@@ -119,6 +130,7 @@ check_interval = 1
     image = "alpine"
     pull_policy = "if-not-present"
     disable_cache = true
+    privileged = true
 """
     docker("run", "-d", "--name", others[0], "-e", f"CONFIG={config}", "-v", "/var/run/docker.sock:/var/run/docker.sock", "--entrypoint", "sh",
            "gitlab/gitlab-runner", "-c", 'echo "$CONFIG" >/etc/gitlab-runner/config.toml; exec gitlab-runner run', check=True)
@@ -132,26 +144,43 @@ finally:
     runner = docker("logs", others[0]).stderr
     docker("rm", "-f", *others)
 print(open(f"{tmp}/log").read())
-check("the runner finished both jobs", states == {"501": "success", "502": "success"}, states)
-if not os.path.isdir(out) or sorted(os.listdir(out)) != ["501", "502"]:
+check("the runner finished all jobs", states == {str(n): "success" for n in HASH}, states)
+if not os.path.isdir(out) or sorted(os.listdir(out)) != [str(n) for n in HASH]:
     print(runner, *(b.decode() for b in log.values()), sep="\n")
     sys.exit(f"FAIL  one report per job: {os.path.isdir(out) and os.listdir(out)}")
-for n in HASH:
-    raw = open(f"{out}/{n}/report.json").read()
+
+
+def verify(who, n, raw, want):
     r = json.loads(raw)
     rec = r["recording"]
     labels = {p["label"] for p in rec["procs"]}
     steps = {s["name"]: s for s in r["steps"]}
-    want = ["prepare_script", "get_sources", "step_script", "after_script", "upload_artifacts", "cleanup_file_variables"]
-    check(f"job {n}: stages", [s for s in steps if not s.startswith("service")] == want and len(steps) == len(r["steps"]), list(steps))
-    check(f"job {n}: service", ("service: sleep" in steps) == (n == 501))
-    check(f"job {n}: name and run", (r["job_name"], r["run"]["platform"], r["run"]["repository"], r["run"]["url"]) == (f"job {n}", "gitlab", "g/p", "https://gitlab.example.com/g/p/-/pipelines/7"), r["run"])
-    check(f"job {n}: only its own processes", HASH[n] in labels and not labels & {HASH[1003 - n], "sha512sum"}, labels)
+    check(f"{who}: stages", [s for s in steps if not s.startswith("service")] == want and len(steps) == len(r["steps"]), list(steps))
+    check(f"{who}: service", ("service: sleep" in steps) == (n == 501))
+    check(f"{who}: name and run", (r["job_name"], r["run"]["platform"], r["run"]["repository"], r["run"]["url"]) == (f"job {n}", "gitlab", "g/p", "https://gitlab.example.com/g/p/-/pipelines/7"), r["run"])
+    check(f"{who}: only its own processes", HASH[n] in labels and not labels & {"sha512sum", *HASH.values()} - {HASH[n]}, labels)
     script = steps["step_script"]
     cpu, wait = (script["stat"][k] / 1e6 for k in ("cpu_ns", "runq_ns"))
-    check(f"job {n}: CPU time", 1900 < cpu + wait < 2300 and cpu > 600, f"{cpu:.0f} ms, waiting for {wait:.0f} ms")
-    check(f"job {n}: commands of the script", script["commands"][0]["label"] == HASH[n], [c["label"] for c in script["commands"]])
-    check(f"job {n}: after_script", 300 <= steps["after_script"]["end_ms"] - steps["after_script"]["start_ms"] < 1500 and rec["duration_ms"] < 30000, f"{rec['duration_ms']:.0f} ms in all")
-    check(f"job {n}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw, rec["lost"])
+    check(f"{who}: CPU time", 1900 < cpu + wait < 2500 and cpu > 600, f"{cpu:.0f} ms, waiting for {wait:.0f} ms")
+    # The longest one comes first, which can also be the download.
+    check(f"{who}: commands of the script", max(script["commands"], key=lambda c: c["stat"]["cpu_ns"])["label"] == HASH[n], [(c["label"], round(c["wall_ms"])) for c in script["commands"]])
+    after = steps["after_script"]["end_ms"] - steps["after_script"]["start_ms"]
+    check(f"{who}: after_script", 300 <= after < 2500 and rec["duration_ms"] < 40000, f"{after:.0f} ms, {rec['duration_ms']:.0f} ms in all")
+    check(f"{who}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw, rec["lost"])
+    if n == HOSTED:
+        check(f"{who}: host name", any(c["host"] == "speed.cloudflare.com" and c["rx"] >= 1e6 for c in rec["conns"]), rec["conns"])
+        # In a container, eBPF needs a newer kernel to list the machine's processes.
+        if who.startswith("job") or tuple(map(int, platform.release().split(".")[:2])) >= (6, 7):
+            check(f"{who}: memory", script["mem_peak"] > 0 and any(s[4] for t in rec["tags"] for s in t["slices"] or []), script["mem_peak"])
+
+
+stages = ["prepare_script", "get_sources", "step_script", "after_script", "upload_artifacts", "cleanup_file_variables"]
+for n in HASH:
+    verify(f"job {n}", n, open(f"{out}/{n}/report.json").read(), stages)
+z = zipfile.ZipFile(io.BytesIO(artifacts[str(HOSTED)]))
+print(log[str(HOSTED)].decode())
+check("service: files in the artifact", {"ci-profile/report.json", "ci-profile/summary.md"} <= set(z.namelist()), z.namelist())
+if "ci-profile/report.json" in z.namelist():
+    verify("service", HOSTED, z.read("ci-profile/report.json").decode(), stages[:4])
 shutil.rmtree(tmp)
 sys.exit(f"{len(failed)} failed" if failed else 0)

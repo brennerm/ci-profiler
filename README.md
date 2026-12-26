@@ -6,11 +6,12 @@ A GitHub Action that shows which commands use the time, CPU, memory, disk and ne
 
 ## Deployment
 
-The same agent can be deployed in three ways:
+The same agent can be deployed in four ways:
 
 | | Runs on | Records | Workflow changes | Report goes to |
 |---|---|---|---|---|
 | [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary, artifact, OpenTelemetry |
+| [GitLab service container](#gitlabcom) | GitLab.com's Linux runners | the job it is added to | one line per job, or a few | artifact |
 | [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine, also [GitLab's](#gitlab-runner) | none | files on the machine, OpenTelemetry |
 | [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | files on the node, OpenTelemetry |
 
@@ -78,6 +79,29 @@ During a parallel compile on a 16-core machine, the agent used about 2% of one c
 Work in containers counts for the step that started them: `docker run`, `docker exec`, Compose, Docker actions and the `RUN` lines of image builds. The profiler follows the IDs that Docker hands out, and leaves out what it can't match with certainty.
 
 Image pulls by a Docker service on the same machine are listed with the step that waited for them: how long it took to find, download and unpack the layers, how many were already there, and how much was downloaded. Base images of builds only count as downloads.
+
+## GitLab.com
+
+On GitLab.com's hosted Linux runners, the agent runs as a [service](https://docs.gitlab.com/ci/services/) next to the job. It sees the whole job from the start, including the checkout:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/brennerm/ci-profiler/<version>/gitlab/ci-profiler.yml
+
+build:
+  extends: .ci-profiler
+  script:
+    - npm ci
+```
+
+The report is in the job's artifacts, in `ci-profile/`.
+
+- If a job has its own `services`, `after_script` or `artifacts: paths`, they replace those of [the template](gitlab/ci-profiler.yml). Copy its lines there, with the service first and `finish` last.
+- Later stages, such as the upload of artifacts, aren't in the report, because it is one of them.
+- There is no report if the job runs into its timeout, because GitLab then skips `after_script`.
+- It also works on your own runners with the Docker executor and `privileged = true`. Memory needs Linux 6.7 or later there.
+- If the agent can't start, for example without `privileged`, the job still runs, but GitLab first waits for it, for up to 30 seconds.
+- With Docker-in-Docker, everything it runs counts for its service container, not for `step_script`.
 
 ## Self-hosted runners
 
@@ -258,7 +282,7 @@ The agent retries for up to a minute, or 20 seconds if it has to stop. After tha
 The agent runs as root, because loading eBPF requires it. Artifacts of public repositories are public, so the report leaves out raw arguments and environment variables:
 
 - **Commands:** a known tool with its subcommand (`npm ci`), or the program's name, plus the script's file name for interpreters (`node install.js`).
-- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps, or `CI_JOB_ID` on GitLab.
+- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps, or `CI_JOB_ID` on GitLab. Whether there is a `CI_JOB_TOKEN` tells the job's own containers from services; its value isn't kept.
 - **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit. On GitLab, the same about the pipeline.
 - **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
@@ -297,4 +321,4 @@ make action     # bundles action/ into dist/, which is committed
 
 The kernel code is in `bpf/`. The rest of the agent is Go: `internal/collect` records, `internal/detect` names commands, `internal/steps` matches processes to steps, `internal/report` writes the output, and `internal/otlp` sends it to OpenTelemetry.
 
-To release, run the Release workflow with a version such as `v0.1.0`. It pins the agents' checksums in `action/release.json` and tags that commit.
+To release, run the Release workflow with a version such as `v0.1.0`. It pins the agents' checksums in `action/release.json` and the container image in `gitlab/ci-profiler.yml`, and tags that commit. GitHub creates the image's package as private: after the first release, make it public in the package's settings.

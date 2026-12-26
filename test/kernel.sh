@@ -54,7 +54,7 @@ if systemctl is-active -q systemd-resolved; then
 fi
 R
 tar c -C "$(dirname "$AGENT")" "$(basename "$AGENT")" --transform 's,.*,agent,' | $VM/ssh.sh 'mkdir -p t && tar x -C t'
-tar c test | $VM/ssh.sh 'tar x -C t'
+tar c test kubernetes/Dockerfile gitlab | $VM/ssh.sh 'tar x -C t'
 
 failed=
 for t in integration daemon gitlab containers pulls; do
