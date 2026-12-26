@@ -83,7 +83,8 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: agent, path: bin }
       - run: chmod +x bin/*
-      - run: sudo python3 test/overhead.py "$AGENT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - shell: bash # with pipefail, which the default doesn't have
+        run: sudo python3 test/overhead.py "$AGENT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   profile:
     needs: build
