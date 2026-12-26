@@ -57,9 +57,8 @@ jobs:
       - run: chmod +x bin/*
       - run: test/kernel.sh ${{ matrix.distro }}
 
-  # The DaemonSet, with runners in pods. Also in a VM and slow.
+  # The DaemonSet, with runners in pods. Also in a VM.
   k3s:
-    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
