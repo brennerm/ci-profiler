@@ -57,6 +57,19 @@ jobs:
       - run: chmod +x bin/*
       - run: test/kernel.sh ${{ matrix.distro }}
 
+  # The DaemonSet, with runners in pods. Also in a VM and slow.
+  k3s:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: agent, path: bin }
+      - run: chmod +x bin/*
+      - run: make -o build k3s-test # with the agent from the build job
+
   overhead:
     needs: build
     strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm] } }
