@@ -16,6 +16,21 @@ The same agent can be deployed in three ways:
 
 All of them need root (a privileged container on Kubernetes), because the agent loads eBPF programs into the kernel.
 
+### Supported kernels
+
+The architecture and `uname -r` decide whether the agent runs, not the distribution:
+
+| Linux | Tested with | x86-64 | ARM64 |
+|---|---|---|---|
+| older than 5.15 | – | no | no |
+| 5.15 | Ubuntu 22.04 | **yes** | no |
+| 6.1 | Debian 12 | **yes** | no |
+| 6.8 | Ubuntu 24.04 | **yes** | **yes** |
+| 6.12 | Debian 13 | **yes** | **yes** |
+| 7.0 | Ubuntu 26.04 | **yes** | not tested |
+
+Versions in between should work if the next older one in the table does. ARM64 kernels before about 6.4 can't run some of the agent's eBPF programs, so it doesn't start there. The kernel also needs type information in `/sys/kernel/btf/vmlinux`, which these distributions include.
+
 ## GitHub Action
 
 ```mermaid
@@ -161,8 +176,6 @@ kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the to
 - Commands of image builds are left out if several steps or jobs build with the same builder at the same time, because nobody can tell them apart from outside. The report says so.
 - Images built with `DOCKER_BUILDKIT=0`, and containers started through a Docker API over TCP, aren't matched.
 - Memory per step is what its processes hold themselves, without files. Pages that forked processes share count more than once. If the whole VM runs out of memory and dies, there is no report.
-- Tested on Linux 5.15 and newer on x86-64. Older kernels probably don't work.
-- ARM64 is built, but not tested. It needs about Linux 6.4, where ARM64 kernels gained a feature that the agent uses.
 - Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.
 - Downloads cover TCP only, not HTTP/3.
 - "Busy", "Network" and so on are estimates: each sample of a step gets one label.
