@@ -19,6 +19,7 @@ import (
 	"github.com/brennerm/ci-profiler/internal/collect"
 	"github.com/brennerm/ci-profiler/internal/github"
 	"github.com/brennerm/ci-profiler/internal/model"
+	"github.com/brennerm/ci-profiler/internal/otlp"
 	"github.com/brennerm/ci-profiler/internal/report"
 	"github.com/brennerm/ci-profiler/internal/steps"
 )
@@ -45,6 +46,14 @@ func daemon(args []string) error {
 		}
 		client.Token = strings.TrimSpace(string(b))
 	}
+	// From the daemon's own environment, never from a job's.
+	exporter, err := otlp.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if exporter != nil {
+		log.Println("reports are also sent to", exporter)
+	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		return err
 	}
@@ -52,7 +61,7 @@ func daemon(args []string) error {
 	defer stop()
 
 	var wg sync.WaitGroup
-	err := collect.Daemon(ctx, *interval, func() error {
+	err = collect.Daemon(ctx, *interval, func() error {
 		log.Println("waiting for jobs")
 		if *ready == "" {
 			return nil
@@ -60,19 +69,27 @@ func daemon(args []string) error {
 		return writeFile(*ready, []byte(strconv.Itoa(os.Getpid())))
 	}, func(rec *model.Recording) {
 		wg.Go(func() {
-			dir, err := save(ctx, client, *out, rec)
+			dir, rep, err := save(ctx, client, *out, rec)
 			if err != nil {
 				log.Println("job lost:", err)
 				return
 			}
 			log.Printf("wrote %s (%s, run %s)", dir, rec.GitHub["GITHUB_REPOSITORY"], rec.GitHub["GITHUB_RUN_ID"])
+			if exporter == nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(ctx, exportTimeout)
+			defer cancel()
+			if err := exporter.Export(ctx, rep); err != nil {
+				log.Printf("%s wasn't sent completely: %v", dir, err)
+			}
 		})
 	})
 	wg.Wait()
 	return err
 }
 
-func save(ctx context.Context, client *github.Client, out string, rec *model.Recording) (string, error) {
+func save(ctx context.Context, client *github.Client, out string, rec *model.Recording) (string, *report.Report, error) {
 	id := "unknown-" + rec.StartedAt.Format("20060102-150405.000")
 	var job *steps.Job
 	if rec.GitHub != nil {
@@ -92,22 +109,22 @@ func save(ctx context.Context, client *github.Client, out string, rec *model.Rec
 	// Written elsewhere and renamed, so nobody picks up half a report.
 	tmp, err := os.MkdirTemp(out, ".new-")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer os.RemoveAll(tmp)
 	b, err := json.Marshal(rep)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := writeFile(filepath.Join(tmp, "report.json"), b); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := writeFile(filepath.Join(tmp, "summary.md"), []byte(rep.Markdown())); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	dir := filepath.Join(out, id)
-	return dir, os.Rename(tmp, dir)
+	return dir, rep, os.Rename(tmp, dir)
 }

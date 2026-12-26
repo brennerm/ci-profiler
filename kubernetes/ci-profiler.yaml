@@ -30,6 +30,11 @@ spec:
             # Only for private repositories: a token that may read Actions.
             - name: GITHUB_TOKEN
               valueFrom: { secretKeyRef: { name: ci-profiler, key: token, optional: true } }
+            # Only to send reports to OpenTelemetry.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom: { secretKeyRef: { name: ci-profiler, key: otlp-endpoint, optional: true } }
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom: { secretKeyRef: { name: ci-profiler, key: otlp-headers, optional: true } }
           # Loading eBPF, and reading other containers' processes.
           securityContext: { privileged: true }
           readinessProbe:

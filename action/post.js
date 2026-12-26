@@ -1,7 +1,7 @@
 import { DefaultArtifactClient } from '@actions/artifact';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { dir, file, guard, input, read, sleep, upToDate, warn } from './common.js';
+import { dir, file, guard, input, otlpEnv, read, sleep, upToDate, warn } from './common.js';
 
 /** Steps come from the API with a delay, so wait until it knows that this post step has started. */
 async function fetchJob(id, since) {
@@ -46,5 +46,14 @@ guard(async () => {
 		await new DefaultArtifactClient().uploadArtifact(`ci-profile-${id}`, [file('report.json')], dir);
 	} catch (e) {
 		warn(`The report couldn't be uploaded: ${e.message}`);
+	}
+
+	const env = otlpEnv();
+	if (!env) return;
+	try {
+		execFileSync(agent, ['export', '-in', file('report.json')], { env, stdio: ['ignore', 'inherit', 'pipe'] });
+		console.log('Sent the profile to the OpenTelemetry backend.');
+	} catch (e) {
+		warn(`The profile wasn't sent completely to the OpenTelemetry backend: ${e.stderr?.toString().trim() || e.message}`);
 	}
 });

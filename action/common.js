@@ -21,6 +21,19 @@ export async function guard(fn) {
 }
 
 /**
+ * The agent's environment for sending the profile, or nothing if no endpoint is set. The job's own
+ * OTEL_EXPORTER_OTLP_* variables are for the programs it runs, so they don't count.
+ */
+export function otlpEnv(env = process.env) {
+	const set = ['endpoint', 'traces-endpoint', 'metrics-endpoint', 'headers'].map((n) => [n, input(`otlp-${n}`)]).filter(([, v]) => v);
+	if (!set.some(([n]) => n.endsWith('endpoint'))) return;
+	return {
+		...Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('OTEL_EXPORTER_OTLP_'))),
+		...Object.fromEntries(set.map(([n, v]) => [`OTEL_EXPORTER_OTLP_${n.toUpperCase().replace('-', '_')}`, v]))
+	};
+}
+
+/**
  * Whether the API's steps include the one that started at `since` (ms). While the API is behind,
  * its running step is an earlier one. It truncates times to seconds.
  */

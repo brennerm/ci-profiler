@@ -1,6 +1,6 @@
 """Runs two jobs at once, as two self-hosted runners would, and checks that the
 daemon tells them apart without help from the workflow. Needs root."""
-import http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
+import gzip, http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
 
 AGENT, HERE = os.path.abspath(sys.argv[1]), os.path.dirname(os.path.abspath(__file__))
 SECRET = "hunter2-do-not-leak"
@@ -16,6 +16,7 @@ def check(name, ok, detail=""):
 
 
 started = {}
+sent = []
 
 
 class Api(http.server.BaseHTTPRequestHandler):  # GitHub's list of a run's jobs
@@ -29,6 +30,12 @@ class Api(http.server.BaseHTTPRequestHandler):  # GitHub's list of a run's jobs
         self.end_headers()
         self.wfile.write(json.dumps({"total_count": len(jobs), "jobs": jobs}).encode())
 
+    def do_POST(self):  # an OpenTelemetry backend
+        body = gzip.decompress(self.rfile.read(int(self.headers["Content-Length"])))
+        sent.append((self.path, self.headers["Authorization"], body))
+        self.send_response(200)
+        self.end_headers()
+
     def log_message(self, *a):
         pass
 
@@ -39,7 +46,8 @@ threading.Thread(target=api.serve_forever, daemon=True).start()
 # A process called Runner.Worker, whose children are steps.
 shutil.copy("/bin/bash", f"{tmp}/Runner.Worker")
 log = open(f"{tmp}/log", "w+")
-agent = subprocess.Popen([AGENT, "daemon", "-out", out, "-api", f"http://127.0.0.1:{api.server_port}"], stderr=log)
+agent = subprocess.Popen([AGENT, "daemon", "-out", out, "-api", f"http://127.0.0.1:{api.server_port}"], stderr=log,
+                         env={**os.environ, "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{api.server_port}/otlp", "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer%20t"})
 while "waiting" not in open(f"{tmp}/log").read():
     if agent.poll() is not None:
         sys.exit("daemon failed: " + open(f"{tmp}/log").read())
@@ -54,7 +62,7 @@ docker = subprocess.run("docker pull -q alpine", shell=True, capture_output=True
 def run(n, attempt="1"):
     container = f"docker run --rm alpine sh -c 'head -c 500000000 /dev/zero | {HASH[n]}' >/dev/null;" if docker else ""
     env = {**os.environ, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_SERVER_URL": "https://github.com",
-           "GITHUB_WORKFLOW": "CI", "GITHUB_REF_NAME": "main", "RUNNER_NAME": f"runner-{n}", "TOKEN": SECRET}
+           "GITHUB_WORKFLOW": "CI", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1", "GITHUB_REF_NAME": "main", "RUNNER_NAME": f"runner-{n}", "TOKEN": SECRET}
     started[n] = time.time()
     return subprocess.Popen([f"{tmp}/Runner.Worker", "-c", f"""
         GITHUB_ACTION=__run {HERE}/burn.sh job{n} 2
@@ -69,11 +77,16 @@ for w in workers + [unrelated]:
 deadline = time.time() + 15
 while time.time() < deadline and not all(os.path.exists(f"{out}/{i}/report.json") for i in (101, 102)):
     time.sleep(0.1)
+while time.time() < deadline and len(sent) < 4:
+    time.sleep(0.1)
 agent.send_signal(signal.SIGTERM)
 check("daemon exits cleanly", agent.wait(10) == 0)
 print(open(f"{tmp}/log").read())
 check("one report per job", sorted(os.listdir(out)) == ["101", "102"], os.listdir(out))
+check("sent to OpenTelemetry", sorted(p for p, _, _ in sent) == ["/otlp/v1/metrics"] * 2 + ["/otlp/v1/traces"] * 2 and {a for _, a, _ in sent} == {"Bearer t"}, [p for p, _, _ in sent])
+check("no secret sent", not any(SECRET.encode() in b for _, _, b in sent))
 for n in (1, 2):
+    check(f"job {n}: a trace of its own", sum(f"burn-job{n}".encode() in b for p, _, b in sent if p.endswith("traces")) == 1)
     raw = open(f"{out}/{100 + n}/report.json").read()
     r = json.loads(raw)
     rec = r["recording"]

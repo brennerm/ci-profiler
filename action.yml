@@ -12,6 +12,18 @@ inputs:
   sample-interval:
     description: Time between samples, from 10ms to 10s. Shorter gives finer graphs, but larger reports.
     default: 100ms
+  otlp-endpoint:
+    description: OpenTelemetry backend to send the profile to, as OTLP over HTTP, such as https://collector.example.com:4318. By default, nothing is sent.
+    default: ''
+  otlp-traces-endpoint:
+    description: Full URL for traces only, if it differs from otlp-endpoint/v1/traces
+    default: ''
+  otlp-metrics-endpoint:
+    description: Full URL for metrics only, if it differs from otlp-endpoint/v1/metrics
+    default: ''
+  otlp-headers:
+    description: Headers for these requests, such as Authorization=Bearer%20TOKEN. Separate several with commas. Keep tokens in a secret.
+    default: ''
   agent-path:
     description: Agent binary to use instead of downloading the release
     default: ''

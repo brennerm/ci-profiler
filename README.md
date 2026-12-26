@@ -14,6 +14,8 @@ The same agent can be deployed in three ways:
 | [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine | none | `/var/lib/ci-profiler` on the machine |
 | [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | `/var/lib/ci-profiler` on the node |
 
+All of them can also [send each report to OpenTelemetry](#opentelemetry).
+
 All of them need root (a privileged container on Kubernetes), because the agent loads eBPF programs into the kernel.
 
 ### Supported kernels
@@ -165,6 +167,39 @@ python3 test/arc.py you/repo RUN_ID kubernetes/ssh.sh sudo k3s kubectl
 kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the token
 ```
 
+## OpenTelemetry
+
+The agent can send each finished job to an OpenTelemetry backend or Collector: a trace of its steps and processes, and metrics of what they used. This is off by default, and the reports above are written either way. If sending fails, the job carries on, and the log says why.
+
+In the GitHub Action, set the endpoint, and the backend's token if it needs one. The runner must be able to reach it:
+
+```yaml
+  - uses: brennerm/ci-profiler@main
+    with:
+      otlp-endpoint: https://collector.example.com:4318
+      otlp-headers: ${{ secrets.OTLP_HEADERS }} # such as Authorization=Bearer%20TOKEN
+```
+
+The systemd service and the DaemonSet use OpenTelemetry's standard variables:
+
+| Variable | Action input | |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `otlp-endpoint` | base URL: `/v1/traces` and `/v1/metrics` are added |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `otlp-traces-endpoint` | full URL for traces |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | `otlp-metrics-endpoint` | full URL for metrics |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `otlp-headers` | `key=value,key2=value2`, percent-encoded |
+
+If only the traces or only the metrics endpoint is set, only those are sent. For separate headers, there are also `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`.
+
+- **systemd:** put them in `/etc/ci-profiler/env`, one `NAME=value` per line, readable only by root. Then restart the service.
+- **Kubernetes:** add `otlp-endpoint` and `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. Then restart the DaemonSet as above.
+
+To send a report again, for example after an outage, run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
+
+- Only protobuf over HTTP is supported, usually on port 4318. For a backend that only takes gRPC, put a Collector in between.
+- Jobs are sent when they end, so timestamps are as old as the job is long. Prometheus needs `out_of_order_time_window` for that, as in [`viz/prometheus.yml`](viz/prometheus.yml).
+- Processes shorter than 5 ms are only counted. Several metrics have the job ID as a label, so each job adds new series, which some hosted backends charge for.
+
 ## Limits
 
 - Linux VMs only (x86-64 and ARM64): GitHub-hosted `ubuntu-*`, but not `ubuntu-slim`, and not jobs with `container:`.
@@ -190,7 +225,7 @@ The agent runs as root, because loading eBPF requires it. Artifacts of public re
 - **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
-Nothing is sent anywhere except to the job's own summary and artifact.
+By default, nothing is sent anywhere except to the job's own summary and artifact. With an [OpenTelemetry](#opentelemetry) endpoint, the data above goes there too.
 
 ## Viewing profiles in Grafana
 
@@ -221,6 +256,6 @@ make action     # bundles action/ into dist/, which is committed
 
 `make test` and `make overhead` start a privileged container and load eBPF programs into your running kernel. They are removed when the agent exits.
 
-The kernel code is in `bpf/`. The rest of the agent is Go: `internal/collect` records, `internal/detect` names commands, `internal/steps` matches processes to steps, and `internal/report` writes the output.
+The kernel code is in `bpf/`. The rest of the agent is Go: `internal/collect` records, `internal/detect` names commands, `internal/steps` matches processes to steps, `internal/report` writes the output, and `internal/otlp` sends it to OpenTelemetry.
 
 To release, run the Release workflow with a version such as `v0.1.0`. It pins the agents' checksums in `action/release.json` and tags that commit.

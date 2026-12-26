@@ -3,6 +3,7 @@
 
 Usage: load.py FILE_OR_DIRECTORY...
 Loading a report again is harmless: trace IDs and timestamps stay the same.
+internal/otlp does the same conversion in the agent. Change them together.
 """
 import datetime, hashlib, json, pathlib, sys, time, urllib.error, urllib.parse, urllib.request
 

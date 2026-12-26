@@ -106238,6 +106238,14 @@ async function guard(fn) {
   }
   process.exit(0);
 }
+function otlpEnv(env = process.env) {
+  const set = ["endpoint", "traces-endpoint", "metrics-endpoint", "headers"].map((n) => [n, input(`otlp-${n}`)]).filter(([, v]) => v);
+  if (!set.some(([n]) => n.endsWith("endpoint"))) return;
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("OTEL_EXPORTER_OTLP_"))),
+    ...Object.fromEntries(set.map(([n, v]) => [`OTEL_EXPORTER_OTLP_${n.toUpperCase().replace("-", "_")}`, v]))
+  };
+}
 function upToDate(steps, since) {
   const current = steps.findLastIndex((s) => s.status === "in_progress");
   return current > 0 && Date.parse(steps[current].started_at) >= Math.floor(since / 1e3) * 1e3 && steps.slice(0, current).every((s) => s.status === "completed");
@@ -106282,6 +106290,14 @@ guard(async () => {
     await new DefaultArtifactClient().uploadArtifact(`ci-profile-${id}`, [file("report.json")], dir);
   } catch (e) {
     warn(`The report couldn't be uploaded: ${e.message}`);
+  }
+  const env = otlpEnv();
+  if (!env) return;
+  try {
+    (0, import_node_child_process.execFileSync)(agent, ["export", "-in", file("report.json")], { env, stdio: ["ignore", "inherit", "pipe"] });
+    console.log("Sent the profile to the OpenTelemetry backend.");
+  } catch (e) {
+    warn(`The profile wasn't sent completely to the OpenTelemetry backend: ${e.stderr?.toString().trim() || e.message}`);
   }
 });
 /*! For license information please see post.js.LEGAL.txt */
