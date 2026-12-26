@@ -71,7 +71,10 @@ func daemon(args []string) error {
 	}, func(rec *model.Recording) {
 		wg.Go(func() {
 			rep := build(ctx, client, rec)
-			name := fmt.Sprintf("job %s (%s, run %s)", rep.JobID, rec.GitHub["GITHUB_REPOSITORY"], rec.GitHub["GITHUB_RUN_ID"])
+			name := "job " + rep.JobID
+			if rep.Run != nil {
+				name += fmt.Sprintf(" (%s, run %s)", rep.Run.Repository, rep.Run.ID)
+			}
 			for _, o := range outs {
 				if err := o.put(ctx, rep); err != nil {
 					log.Printf("%s didn't get to %s completely: %v", name, o, err)
@@ -85,8 +88,15 @@ func daemon(args []string) error {
 	return err
 }
 
-// build asks GitHub for the names of the job and its steps, but works without them too.
+// build asks GitHub for the names of the job and its steps, but works without
+// them too. For GitLab, everything is in the recording.
 func build(ctx context.Context, client *github.Client, rec *model.Recording) *report.Report {
+	if rec.GitLab != nil {
+		rep := report.Build(rec, nil, rec.GitLab["CI_JOB_ID"], "")
+		rep.Run = report.RunFromGitLab(rec.GitLab)
+		rep.JobName = cmp.Or(rec.GitLab["CI_JOB_NAME"], "unknown job")
+		return rep
+	}
 	id := "unknown-" + rec.StartedAt.Format("20060102-150405.000")
 	var job *steps.Job
 	if rec.GitHub != nil {

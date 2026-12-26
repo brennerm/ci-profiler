@@ -77,6 +77,7 @@ type bpfEvExec struct {
 	IsWorker uint8
 	Left     uint8
 	Pad      uint16
+	Job      [24]int8
 	File     [128]int8
 	Args     [512]int8
 }

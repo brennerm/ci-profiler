@@ -15,7 +15,7 @@ struct signal_struct { atomic_t live; } CORE;
 struct percpu_counter { __s64 count; } CORE;
 enum { MM_FILEPAGES, MM_ANONPAGES, MM_SWAPENTS, MM_SHMEMPAGES, NR_MM_COUNTERS };
 struct mm_struct {
-	unsigned long arg_start, arg_end;
+	unsigned long arg_start, arg_end, env_start, env_end;
 	unsigned long hiwater_rss;
 	struct percpu_counter rss_stat[NR_MM_COUNTERS]; /* another type before Linux 6.2 */
 } CORE;
@@ -24,7 +24,9 @@ struct mm_rss_stat { struct { long counter; } count[NR_MM_COUNTERS]; } CORE;
 struct mm_struct___old { struct mm_rss_stat rss_stat; } CORE;
 struct ns_common { unsigned int inum; } CORE;
 struct mnt_namespace { struct ns_common ns; } CORE;
-struct nsproxy { struct mnt_namespace *mnt_ns; } CORE;
+struct task_struct;
+struct pid_namespace { struct task_struct *child_reaper; unsigned int level; } CORE;
+struct nsproxy { struct mnt_namespace *mnt_ns; struct pid_namespace *pid_ns_for_children; } CORE;
 struct task_io_accounting { __u64 read_bytes, write_bytes; } CORE;
 struct task_struct {
 	int pid, tgid;
