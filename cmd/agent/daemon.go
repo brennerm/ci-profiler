@@ -3,13 +3,11 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,21 +17,29 @@ import (
 	"github.com/brennerm/ci-profiler/internal/collect"
 	"github.com/brennerm/ci-profiler/internal/github"
 	"github.com/brennerm/ci-profiler/internal/model"
-	"github.com/brennerm/ci-profiler/internal/otlp"
 	"github.com/brennerm/ci-profiler/internal/report"
 	"github.com/brennerm/ci-profiler/internal/steps"
 )
 
-// daemon runs next to self-hosted runners and writes one report per job, so
-// workflows don't have to change.
+// daemon runs next to self-hosted runners and writes or sends one report per
+// job, so workflows don't have to change.
 func daemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
-	out := fs.String("out", "/var/lib/ci-profiler", "directory for the reports, one directory per job")
+	out := fs.String("out", "", "directory for the reports, one directory per job. Without it, none are written (default: $CI_PROFILER_OUT)")
+	keepDays := fs.Uint("keep-days", 30, "delete reports in that directory after this many days, 0: never ($CI_PROFILER_KEEP_DAYS)")
+	keepMB := fs.Uint("keep-mb", 5000, "delete the oldest reports there once all together are larger than this, 0: never ($CI_PROFILER_KEEP_MB)")
 	api := fs.String("api", "https://api.github.com", "GitHub API to read step names from")
 	tokenFile := fs.String("token-file", "", "file with a token that may read Actions, needed for private repositories (default: $GITHUB_TOKEN)")
 	ready := fs.String("ready", "", "file that gets this process's PID once it can see jobs")
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
-	_ = fs.Parse(args)
+	for name, env := range map[string]string{"out": "CI_PROFILER_OUT", "keep-days": "CI_PROFILER_KEEP_DAYS", "keep-mb": "CI_PROFILER_KEEP_MB"} {
+		if v := os.Getenv(env); v != "" {
+			if err := fs.Set(name, v); err != nil {
+				return fmt.Errorf("%s is %q: %w", env, v, err)
+			}
+		}
+	}
+	_ = fs.Parse(args) // flags win over variables
 	if err := collect.CheckInterval(*interval); err != nil {
 		return err
 	}
@@ -47,16 +53,11 @@ func daemon(args []string) error {
 		client.Token = strings.TrimSpace(string(b))
 	}
 	// From the daemon's own environment, never from a job's.
-	exporter, err := otlp.FromEnv(os.Getenv)
+	outs, err := outputs(settings{dir: *out, keepDays: *keepDays, keepMB: *keepMB, env: os.Getenv})
 	if err != nil {
 		return err
 	}
-	if exporter != nil {
-		log.Println("reports are also sent to", exporter)
-	}
-	if err := os.MkdirAll(*out, 0o755); err != nil {
-		return err
-	}
+	log.Println("reports go to", outs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
@@ -69,19 +70,14 @@ func daemon(args []string) error {
 		return writeFile(*ready, []byte(strconv.Itoa(os.Getpid())))
 	}, func(rec *model.Recording) {
 		wg.Go(func() {
-			dir, rep, err := save(ctx, client, *out, rec)
-			if err != nil {
-				log.Println("job lost:", err)
-				return
-			}
-			log.Printf("wrote %s (%s, run %s)", dir, rec.GitHub["GITHUB_REPOSITORY"], rec.GitHub["GITHUB_RUN_ID"])
-			if exporter == nil {
-				return
-			}
-			ctx, cancel := context.WithTimeout(ctx, exportTimeout)
-			defer cancel()
-			if err := exporter.Export(ctx, rep); err != nil {
-				log.Printf("%s wasn't sent completely: %v", dir, err)
+			rep := build(ctx, client, rec)
+			name := fmt.Sprintf("job %s (%s, run %s)", rep.JobID, rec.GitHub["GITHUB_REPOSITORY"], rec.GitHub["GITHUB_RUN_ID"])
+			for _, o := range outs {
+				if err := o.put(ctx, rep); err != nil {
+					log.Printf("%s didn't get to %s completely: %v", name, o, err)
+				} else {
+					log.Printf("%s is in %s", name, o)
+				}
 			}
 		})
 	})
@@ -89,7 +85,8 @@ func daemon(args []string) error {
 	return err
 }
 
-func save(ctx context.Context, client *github.Client, out string, rec *model.Recording) (string, *report.Report, error) {
+// build asks GitHub for the names of the job and its steps, but works without them too.
+func build(ctx context.Context, client *github.Client, rec *model.Recording) *report.Report {
 	id := "unknown-" + rec.StartedAt.Format("20060102-150405.000")
 	var job *steps.Job
 	if rec.GitHub != nil {
@@ -105,26 +102,5 @@ func save(ctx context.Context, client *github.Client, out string, rec *model.Rec
 	if job == nil {
 		rep.JobName = cmp.Or(rec.GitHub["GITHUB_JOB"], "unknown job")
 	}
-
-	// Written elsewhere and renamed, so nobody picks up half a report.
-	tmp, err := os.MkdirTemp(out, ".new-")
-	if err != nil {
-		return "", nil, err
-	}
-	defer os.RemoveAll(tmp)
-	b, err := json.Marshal(rep)
-	if err != nil {
-		return "", nil, err
-	}
-	if err := writeFile(filepath.Join(tmp, "report.json"), b); err != nil {
-		return "", nil, err
-	}
-	if err := writeFile(filepath.Join(tmp, "summary.md"), []byte(rep.Markdown())); err != nil {
-		return "", nil, err
-	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
-		return "", nil, err
-	}
-	dir := filepath.Join(out, id)
-	return dir, rep, os.Rename(tmp, dir)
+	return rep
 }

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { dir, file, guard, input, read, sleep } from './common.js';
+import { dir, file, guard, input, outputs, read, sleep } from './common.js';
 import release from './release.json';
 
 async function getAgent() {
@@ -21,6 +21,8 @@ async function getAgent() {
 
 guard(async () => {
 	if (process.platform !== 'linux') throw new Error('only Linux runners are supported');
+	const { summary, artifact, otlp } = outputs();
+	const places = [summary && 'the job summary', artifact && 'an artifact', otlp && 'OpenTelemetry'].filter(Boolean);
 	fs.mkdirSync(dir, { recursive: true });
 	const agent = await getAgent();
 	fs.chmodSync(agent, 0o755);
@@ -38,7 +40,7 @@ guard(async () => {
 	for (let i = 0; i < 100 && !exited; i++) {
 		if (fs.existsSync(file('ready'))) {
 			fs.appendFileSync(process.env.GITHUB_STATE, `agent=${agent}\npid=${read('ready')}\n`);
-			console.log('Recording. The profile appears in the job summary.');
+			console.log(`Recording. At the end of the job, the profile goes to ${places.join(' and ')}.`);
 			return;
 		}
 		await sleep(100);

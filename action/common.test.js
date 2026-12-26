@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import test from 'node:test';
-import { otlpEnv, upToDate } from './common.js';
+import { otlpEnv, outputs, upToDate } from './common.js';
 
 const step = (status, second) => ({ status, started_at: second && `2026-12-23T10:00:${second}Z` });
 const since = Date.parse('2026-12-23T10:00:30.400Z');
@@ -18,6 +18,23 @@ test('waits while an earlier step is unfinished or none is running', () => {
 });
 test("sends nothing without an endpoint, even if the job has one for its own programs", () => {
 	assert.strictEqual(otlpEnv({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://job' }), undefined);
+});
+test('turns each output on by itself', () => {
+	const names = ['SUMMARY', 'ARTIFACT', 'OTLP-ENDPOINT'];
+	const on = (...values) => {
+		names.forEach((n, i) => (process.env[`INPUT_${n}`] = values[i]));
+		try {
+			return Object.values(outputs()).map(Boolean);
+		} finally {
+			names.forEach((n) => delete process.env[`INPUT_${n}`]);
+		}
+	};
+	assert.deepStrictEqual(on('true', 'false', ''), [true, false, false]);
+	assert.deepStrictEqual(on('False', 'True', ''), [false, true, false]);
+	assert.deepStrictEqual(on('false', 'false', 'http://backend'), [false, false, true]);
+	assert.deepStrictEqual(on('true', 'true', 'http://backend'), [true, true, true]);
+	assert.throws(() => on('false', 'false', ''), /no output/);
+	assert.throws(() => on('true', 'yes', ''), /"artifact" must be/);
 });
 test('passes on only the inputs', () => {
 	process.env['INPUT_OTLP-TRACES-ENDPOINT'] = 'https://backend/v1/traces';

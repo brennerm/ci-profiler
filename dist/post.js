@@ -106246,6 +106246,16 @@ function otlpEnv(env = process.env) {
     ...Object.fromEntries(set.map(([n, v]) => [`OTEL_EXPORTER_OTLP_${n.toUpperCase().replace("-", "_")}`, v]))
   };
 }
+function outputs() {
+  const on = (name) => {
+    const value = input(name).toLowerCase();
+    if (!["true", "false", ""].includes(value)) throw new Error(`"${name}" must be true or false`);
+    return value === "true";
+  };
+  const res = { summary: on("summary"), artifact: on("artifact"), otlp: otlpEnv() };
+  if (!Object.values(res).some(Boolean)) throw new Error('no output is on: set "summary", "artifact" or "otlp-endpoint"');
+  return res;
+}
 function upToDate(steps, since) {
   const current = steps.findLastIndex((s) => s.status === "in_progress");
   return current > 0 && Date.parse(steps[current].started_at) >= Math.floor(since / 1e3) * 1e3 && steps.slice(0, current).every((s) => s.status === "completed");
@@ -106276,7 +106286,7 @@ guard(async () => {
   if (!import_node_fs3.default.existsSync(file("recording.json")))
     throw new Error(`the agent wrote no recording. ${read("agent.log").slice(0, 4e3)}`);
   const id = input("job-id");
-  const args = ["report", "-in", file("recording.json"), "-job-id", id, "-self", process.env.GITHUB_ACTION, "-md", file("summary.md"), "-json", file("report.json")];
+  const args = ["report", "-in", file("recording.json"), "-job-id", id, "-self", process.env.GITHUB_ACTION];
   try {
     const { name, steps } = await fetchJob(id, since);
     import_node_fs3.default.writeFileSync(file("job.json"), JSON.stringify({ name, steps }));
@@ -106284,20 +106294,32 @@ guard(async () => {
   } catch (e) {
     warn(`Steps are shown by ID, because their names couldn't be read: ${e.message}. Private repositories need the "actions: read" permission.`);
   }
-  (0, import_node_child_process.execFileSync)(agent, args, { stdio: "inherit" });
-  import_node_fs3.default.appendFileSync(process.env.GITHUB_STEP_SUMMARY, read("summary.md"));
-  try {
-    await new DefaultArtifactClient().uploadArtifact(`ci-profile-${id}`, [file("report.json")], dir);
-  } catch (e) {
-    warn(`The report couldn't be uploaded: ${e.message}`);
+  const { summary: summary2, artifact, otlp } = outputs();
+  const report = (extra, env = process.env) => (0, import_node_child_process.execFileSync)(agent, [...args, ...extra], { env, stdio: ["ignore", "ignore", "pipe"] });
+  const reason = (e) => e.stderr?.toString().trim() || e.message;
+  if (summary2) {
+    try {
+      report(["-md", file("summary.md")]);
+      import_node_fs3.default.appendFileSync(process.env.GITHUB_STEP_SUMMARY, read("summary.md"));
+    } catch (e) {
+      warn(`The job summary couldn't be written: ${reason(e)}`);
+    }
   }
-  const env = otlpEnv();
-  if (!env) return;
-  try {
-    (0, import_node_child_process.execFileSync)(agent, ["export", "-in", file("report.json")], { env, stdio: ["ignore", "inherit", "pipe"] });
-    console.log("Sent the profile to the OpenTelemetry backend.");
-  } catch (e) {
-    warn(`The profile wasn't sent completely to the OpenTelemetry backend: ${e.stderr?.toString().trim() || e.message}`);
+  if (artifact) {
+    try {
+      report(["-json", file("report.json")]);
+      await new DefaultArtifactClient().uploadArtifact(`ci-profile-${id}`, [file("report.json")], dir);
+    } catch (e) {
+      warn(`The report couldn't be uploaded: ${reason(e)}`);
+    }
+  }
+  if (otlp) {
+    try {
+      report(["-send"], otlp);
+      console.log("Sent the profile to the OpenTelemetry backend.");
+    } catch (e) {
+      warn(`The profile wasn't sent completely to the OpenTelemetry backend: ${reason(e)}`);
+    }
   }
 });
 /*! For license information please see post.js.LEGAL.txt */
