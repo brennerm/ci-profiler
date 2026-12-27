@@ -1,47 +1,30 @@
 name: Release
-on:
-  workflow_dispatch:
-    inputs:
-      version: { description: "For example v0.1.0", required: true }
+on: workflow_dispatch # on main for a beta, on stable for a stable release
 permissions: { contents: write, packages: write }
 jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-      - run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+        with: { fetch-depth: 0 } # the version depends on the commits since the last tag
       # No cache, so that nothing from an earlier run ends up in a release.
       - uses: actions/setup-go@v7
         with: { go-version: "1.26", check-latest: true, cache: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, package-manager-cache: false }
       - name: Install clang and libbpf's headers
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends clang-19 llvm-19 libbpf-dev
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-      - run: make check build
-      - name: Pin the agents' checksums
+      - run: npm ci
+      - run: make check
+      - name: Prepare publishing the container image
         run: |
-          sum() { sha256sum "bin/agent-linux-$1" | cut -d' ' -f1; }
-          jq -n --arg v "$VERSION" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
-            '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
-          make action
-      - name: Publish the container image
-        run: |
-          image=ghcr.io/brennerm/ci-profiler
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 -t "$image:$VERSION" -f kubernetes/Dockerfile --push bin
-          sed -i "s|$image:.*|$image:$VERSION|" gitlab/ci-profiler.yml
-      - name: Tag and publish
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add action/release.json dist gitlab/ci-profiler.yml
-          git commit -m "Release $VERSION"
-          git tag "$VERSION"
-          git push origin "$VERSION"
-          gh release create "$VERSION" bin/agent-linux-* --generate-notes --prerelease
+      # Builds, tags and publishes, see .releaserc.yaml.
+      - run: npx semantic-release

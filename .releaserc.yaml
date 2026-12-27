@@ -1,0 +1,29 @@
+# Betas are made on main, stable releases on stable. See "Development" in the README.
+branches:
+  - stable
+  - { name: main, prerelease: beta, channel: beta }
+plugins:
+  - ["@semantic-release/commit-analyzer", { preset: conventionalcommits }]
+  - ["@semantic-release/release-notes-generator", { preset: conventionalcommits }]
+  # Builds the agents and the image, and pins both in the commit that gets the tag.
+  # npm ci must not run here, because it would delete semantic-release.
+  - - "@semantic-release/exec"
+    - prepareCmd: |
+        set -eu
+        version=${nextRelease.gitTag} image=ghcr.io/brennerm/ci-profiler
+        make build
+        sum() { sha256sum "bin/agent-linux-$1" | cut -d' ' -f1; }
+        jq -n --arg v "$version" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
+          '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
+        npm run build
+        docker buildx build --platform linux/amd64,linux/arm64 -t "$image:$version" -f kubernetes/Dockerfile --push bin
+        sed -i "s|$image:.*|$image:$version|" gitlab/ci-profiler.yml kubernetes/ci-profiler.yaml
+  - - "@semantic-release/git"
+    - assets: [action/release.json, dist, gitlab/ci-profiler.yml, kubernetes/ci-profiler.yaml]
+      message: "chore(release): ${nextRelease.version}"
+  - - "@semantic-release/github"
+    - assets: bin/agent-linux-*
+      successComment: false
+      failComment: false
+      failTitle: false
+      releasedLabels: false

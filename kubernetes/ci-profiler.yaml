@@ -22,7 +22,7 @@ spec:
       nodeSelector: { kubernetes.io/os: linux }
       containers:
         - name: agent
-          image: ci-profiler:dev
+          image: ghcr.io/brennerm/ci-profiler:latest
           imagePullPolicy: IfNotPresent
           args: [daemon, -ready, /run/ci-profiler.ready]
           # Where reports go. It needs at least one output: files, with

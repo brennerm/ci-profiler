@@ -7,6 +7,17 @@ permissions: { contents: read }
 concurrency: { group: "test-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
+  # Releases get their version and notes from these.
+  commits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Check that all commits have a semantic message
+        run: |
+          ! git log --no-merges --format='%h %s' | grep -vE '^\w+ (feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([^)]+\))?!?: '
+
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
