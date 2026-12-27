@@ -342,5 +342,3 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 ```sh
 gh workflow run release.yml --ref main
 ```
-
-GitHub creates the image's package as private: after the first release, make it public in the package's settings.
