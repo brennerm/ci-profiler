@@ -512,45 +512,100 @@ func (r *Report) excess() (res []string) {
 	return res
 }
 
+// timeline draws each step with its longest commands and image pulls. The tags
+// only pick styles, whose colors depend on the version of Mermaid.
 func (r *Report) timeline(p func(string, ...any)) {
 	rec := r.Recording
 	type bar struct {
 		step       int
-		name       string
+		tags, name string
 		start, end float64
+		rx         uint64
 	}
-	var bars []bar
+	rx := make([]uint64, len(rec.Procs))       // with everything the process started
+	for i := len(rec.Procs) - 1; i >= 0; i-- { // parents come before their children
+		rx[i] += rec.Procs[i].Stat.RX
+		if up := rec.Procs[i].Parent; up >= 0 {
+			rx[up] += rx[i]
+		}
+	}
+	crit := func(failed bool) string {
+		if failed {
+			return "crit, "
+		}
+		return ""
+	}
+	var all, bars []bar
+	stepOf := map[int]int{} // by tag
 	for si, s := range r.Steps {
+		failed := false
+		for _, t := range s.Tags {
+			stepOf[rec.Tags[t].ID] = si
+			failed = failed || rec.Procs[rec.Tags[t].Root].Exit != 0
+		}
+		all = append(all, bar{si, "done, " + crit(failed), "Whole step", s.Start, s.End, s.Stat.RX})
 		for _, c := range s.Commands {
 			// Only the command itself, not its descendants.
 			for _, i := range c.procs {
 				if q := rec.Procs[i]; q.Label == c.Label && q.End-q.Start >= 1000 && (q.Parent < 0 || rec.Procs[q.Parent].Label != c.Label) {
-					bars = append(bars, bar{si, c.Label, q.Start, q.End})
+					bars = append(bars, bar{si, crit(q.Exit != 0 || q.OOM), c.Label, q.Start, q.End, rx[i]})
 				}
 			}
 		}
 	}
-	if len(bars) == 0 {
-		return
+	step := func(tag int) int {
+		if si, ok := stepOf[tag]; ok {
+			return si
+		}
+		return len(r.Steps) // outside of them, drawn last
+	}
+	for _, x := range rec.Pulls {
+		if x.End-x.Start >= 1000 {
+			known := x.Size
+			if x.Sized < x.Layers {
+				known = 0 // the table has the lower bound
+			}
+			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + x.Image, x.Start, x.End, known})
+		}
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })
-	bars = bars[:min(25, len(bars))]
-	sort.SliceStable(bars, func(i, j int) bool {
-		if bars[i].step != bars[j].step {
-			return bars[i].step < bars[j].step
+	all = append(all, bars[:min(25, len(bars))]...)
+	for _, k := range rec.OOMKills {
+		tag := 0
+		if k.Proc >= 0 {
+			tag = rec.Procs[k.Proc].Tag
 		}
-		return bars[i].start < bars[j].start
+		all = append(all, bar{step(tag), "milestone, crit, ", "OOM killed " + k.Label, k.Time, k.Time, 0})
+	}
+	if len(all) == 0 {
+		return
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].step != all[j].step {
+			return all[i].step < all[j].step
+		}
+		return all[i].start < all[j].start
 	})
 	clean := strings.NewReplacer(":", " ", ";", " ", "#", " ", ",", " ", "`", "", "\n", " ").Replace
-	p("\n### Timeline\n\n```mermaid\ngantt\n    dateFormat x\n    axisFormat %%M:%%S")
+	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. Sizes are downloads.\n\n```mermaid\ngantt\n    dateFormat x\n    axisFormat %%M:%%S")
 	last := -1
-	for _, x := range bars {
+	for _, x := range all {
 		if x.step != last {
-			name := []rune(clean(r.Steps[x.step].Name))
+			name := []rune("Outside of steps")
+			if x.step < len(r.Steps) {
+				name = []rune(clean(r.Steps[x.step].Name))
+			}
 			p("    section %s", string(name[:min(30, len(name))]))
 			last = x.step
 		}
-		p("    %s (%s) :%.0f, %.0f", clean(x.name), dur(x.end-x.start), x.start, x.end)
+		detail := dur(x.end - x.start)
+		if strings.HasPrefix(x.tags, "milestone") {
+			detail = "after " + dur(x.start)
+		}
+		if x.rx >= 1e6 {
+			detail += ", " + size(float64(x.rx))
+		}
+		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail, x.tags, x.start, x.end)
 	}
 	p("```")
 }

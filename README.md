@@ -63,7 +63,7 @@ steps:
 
 Until there is a release, the action has no agent to download. Build one with `make build` and pass its path as `agent-path`.
 
-The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline. With `artifact: true`, the full data is also uploaded as the artifact `ci-profile-<job id>`. There are [other outputs](#outputs) too. If the profiler fails, it prints a warning and your job carries on.
+The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline of steps, commands and image pulls with their download sizes and failures. With `artifact: true`, the full data is also uploaded as the artifact `ci-profile-<job id>`. There are [other outputs](#outputs) too. If the profiler fails, it prints a warning and your job carries on.
 
 Values are sampled every 100 ms. Totals don't depend on that, but for finer graphs of short steps you can set `sample-interval` between `10ms` and `10s`:
 
