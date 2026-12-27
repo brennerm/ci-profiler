@@ -59,7 +59,7 @@ type tagState struct {
 // job is what has been recorded for one worker, or for the containers of one GitLab job.
 type job struct {
 	rec     model.Recording
-	helper  string  // how GitLab's helper container was started, to tell it from the script's
+	helper  string  // how GitLab's helper container was started, to tell it from the script's. In a pod, just "pod"
 	ended   uint64  // when the last of a GitLab job's containers ended, 0 while one runs
 	rest    bpfStat // tag 0 at that time
 	worker  uint32
@@ -394,6 +394,8 @@ func (r *recorder) handle(b []byte) {
 		}
 		if e.Job[0] != 0 {
 			r.container(&e)
+		} else if e.IsStage != 0 {
+			r.stage(&e)
 		}
 		j := r.jobOf(e.H.Tag)
 		if j == nil {
@@ -427,7 +429,7 @@ func (r *recorder) handle(b []byte) {
 			p.Label, p.Tool = label, tool
 		}
 		if j.rec.GitLab != nil && (p.Label == "bash" || p.Label == "sh") {
-			if t := j.tag(e.H.Tag); t != nil && (t.Action == "helper" || t.Action == "build" && t.Root == i) {
+			if t := j.tag(e.H.Tag); t != nil && (t.Action == "helper" || t.Action != "service" && t.Root == i) {
 				p.Label += " (step script)"
 			}
 		}
@@ -460,6 +462,11 @@ func (r *recorder) handle(b []byte) {
 		}
 		if t := j.tag(e.H.Tag); t != nil && t.Root == i {
 			t.End, t.stopped = p.End, true
+			if t.Action == lastStage && r.own == nil { // the pod's services still run
+				r.sample()
+				r.finishJob(j, e.H.Ts)
+				return
+			}
 			if j.rec.GitLab != nil && !slices.ContainsFunc(j.tags, func(t *tagState) bool { return !t.stopped }) {
 				r.sample()
 				j.ended = e.H.Ts

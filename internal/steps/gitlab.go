@@ -24,8 +24,12 @@ func gitlab(rec *model.Recording) []Step {
 	for i, t := range rec.Tags {
 		name := stage[t.ID]
 		switch {
+		case t.Action == "pod":
+			continue
 		case t.Action == "service":
 			name = "service: " + rec.Procs[t.Root].Label
+		case t.Action != "build" && t.Action != "helper": // a pod's stages have their names
+			name = t.Action
 		case t.Action == "build" && !scripted:
 			name, scripted = "step_script", true
 		case t.Action == "build":

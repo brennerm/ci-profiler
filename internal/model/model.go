@@ -53,10 +53,10 @@ type Proc struct {
 }
 
 // Tag is one direct child of the runner's worker, or on GitLab one run of a
-// container, with everything it started.
+// container or a stage in a pod, with everything it started.
 type Tag struct {
 	ID     int     `json:"id"`
-	Action string  `json:"action"` // GITHUB_ACTION, empty if it had none or couldn't be read. On GitLab helper, build or service
+	Action string  `json:"action"` // GITHUB_ACTION, empty if it had none or couldn't be read. On GitLab helper, build or service, in a pod the stage, service or pod
 	EnvOK  bool    `json:"env_ok"` // whether the environment could be read
 	Root   int     `json:"root"`
 	Start  float64 `json:"start_ms"`

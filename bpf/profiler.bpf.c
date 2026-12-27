@@ -49,7 +49,7 @@ struct tinfo { __u64 ts; __u32 tag; __u32 state; __u64 disk_read, disk_written; 
 enum { EV_FORK = 1, EV_EXEC, EV_EXIT, EV_DNS, EV_OOM, EV_PULL };
 struct ev_hdr { __u32 type, tag; __u64 ts; struct pkey p; };
 struct ev_fork { struct ev_hdr h; __u32 ppid; __u32 is_root; };
-struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u8 job_token, pad; char job[JOB_LEN]; /* set when a GitLab job's container starts */ char file[FILE_LEN]; char args[ARGS_LEN]; };
+struct ev_exec { struct ev_hdr h; struct pkey client; /* set when a container starts */ __u32 args_len; __u8 is_worker, left; /* its tag */ __u8 job_token, is_stage; char job[JOB_LEN]; /* set when a GitLab job's container starts */ char file[FILE_LEN]; char args[ARGS_LEN]; };
 struct ev_exit { struct ev_hdr h; struct stat s; __u32 code; __u32 pad; };
 struct ev_dns { struct ev_hdr h; __u32 len; __u32 pad; __u8 data[DNS_LEN]; };
 
@@ -74,6 +74,8 @@ struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 16 << 20); } ev
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 256); __type(key, __u32); __type(value, __u8); } workers SEC(".maps");
 /* The agent adds tag 0 and removes the tags of finished jobs. */
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, MAX_TAGS); __type(key, __u32); __type(value, struct stat); } tags SEC(".maps");
+/* The tags of a GitLab job's containers that don't have its token. */
+struct { __uint(type, BPF_MAP_TYPE_LRU_HASH); __uint(max_entries, MAX_TAGS); __type(key, __u32); __type(value, __u8); } tokenless SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct pkey); __type(value, struct stat); } procs SEC(".maps");
 struct { __uint(type, BPF_MAP_TYPE_HASH); __uint(max_entries, 32768); __type(key, struct ckey); __type(value, struct conn); } conns SEC(".maps");
 /* Indexed by CPU, so the agent can add the time of whatever is running now. It
@@ -389,6 +391,37 @@ static __always_inline bool gitlab_job(struct task_struct *p, struct ci_job *job
 	return true;
 }
 
+/* Whether these arguments are a shell and /scripts-PROJECT-JOB/STAGE, as in the
+ * pods of GitLab Runner. The agent checks the rest of the path. Not inlined for
+ * the same reason as find_job. */
+__attribute__((noinline)) int is_stage(unsigned long at, unsigned long end)
+{
+	__u32 one = 1;
+	char *arg = bpf_map_lookup_elem(&scratch, &one);
+	if (!arg)
+		return 0;
+	long n = bpf_probe_read_user_str(arg, 256, (void *)at);
+	if (n <= 0)
+		return 0;
+	at += n;
+	n = bpf_probe_read_user_str(arg, 256, (void *)at);
+	if (n <= 0 || at + n != end || arg[0] != '/')
+		return 0;
+	for (int i = 0; i < 256 && i < n; i++) /* the runner can be told to use another directory */
+		if (!__builtin_memcmp(arg + i, "/scripts-", 9))
+			return 1;
+	return 0;
+}
+
+/* In a pod, a GitLab job's containers run all the time, and its stages in them.
+ * A stage's own processes can't start another one, because their tag isn't a container's. */
+static __always_inline bool gitlab_stage(struct task_struct *p, __u32 tag)
+{
+	if (!BPF_CORE_READ(p, nsproxy, pid_ns_for_children, level) || (tag && !bpf_map_lookup_elem(&tokenless, &tag)))
+		return false;
+	return is_stage(BPF_CORE_READ(p, mm, arg_start), BPF_CORE_READ(p, mm, arg_end));
+}
+
 SEC("tp_btf/sched_process_exec")
 int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *bprm)
 {
@@ -414,11 +447,15 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 		o.tag = 0;
 	}
 	struct ci_job job = {};
-	if (daemon_mode && !tag && gitlab_job(p, &job)) {
+	bool stage = daemon_mode && gitlab_stage(p, tag);
+	if (stage || (daemon_mode && !tag && gitlab_job(p, &job))) {
 		tag = new_tag();
 		if (!tag)
 			return 0;
 		set_tag(p, ti, tag);
+		__u8 yes = 1;
+		if (!stage && !job.token)
+			bpf_map_update_elem(&tokenless, &tag, &yes, BPF_ANY);
 	}
 	if (daemon_mode && !tag) {
 		/* A job can't pass for a worker, because its processes have a tag. */
@@ -442,7 +479,7 @@ int BPF_PROG(on_exec, struct task_struct *p, int old_pid, struct linux_binprm *b
 	e->h.tag = tag;
 	e->is_worker = worker;
 	e->left = left;
-	e->pad = 0;
+	e->is_stage = stage;
 	e->job_token = job.token;
 	__builtin_memcpy(e->job, job.id, sizeof(job.id));
 	__builtin_memset(&e->client, 0, sizeof(e->client));
@@ -867,7 +904,7 @@ static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 		add(rx ? (local ? &a->rx_local : &a->rx) : (local ? &a->tx_local : &a->tx), bytes);
 	if (b)
 		add(rx ? (local ? &b->rx_local : &b->rx) : (local ? &b->tx_local : &b->tx), bytes);
-	if (local || (daemon_mode && !tag))
+	if (local || (daemon_mode && (!tag || !a))) /* nobody would remove what comes after the job's end */
 		return;
 
 	__u64 now = bpf_ktime_get_ns();
