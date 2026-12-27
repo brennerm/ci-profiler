@@ -64,7 +64,13 @@ function outputs() {
 }
 
 // action/release.json
-var release_default = { version: "", sha256: { amd64: "", arm64: "" } };
+var release_default = {
+  version: "v1.0.0-beta.1",
+  sha256: {
+    amd64: "a5e7d1bf5c3cc34932596f37a552005355666b00534af74d169dae59072ae2d3",
+    arm64: "d897a2b25ea7604b80fba7e7f35d8f5742af64e4b2881086e7c1b93b5e9f93b8"
+  }
+};
 
 // action/main.js
 async function getAgent() {
