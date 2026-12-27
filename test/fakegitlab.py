@@ -84,10 +84,12 @@ def verify(check, who, raw, n, hash, stages, service=None):
     check(f"{who}: name and run", (r["job_name"], r["run"]["platform"], r["run"]["repository"], r["run"]["url"]) == (f"job {n}", "gitlab", "g/p", "https://gitlab.example.com/g/p/-/pipelines/7"), r["run"])
     check(f"{who}: only its own processes", labels & HASHES == {hash}, labels)
     script = steps["step_script"]
-    cpu, wait = (script["stat"][k] / 1e6 for k in ("cpu_ns", "runq_ns"))
-    check(f"{who}: CPU time", 1900 < cpu + wait < 3000 and cpu > 600, f"{cpu:.0f} ms, waiting for {wait:.0f} ms")
     # The longest one comes first, which can also be the download.
-    check(f"{who}: commands of the script", max(script["commands"], key=lambda c: c["stat"]["cpu_ns"])["label"] == hash, [(c["label"], round(c["wall_ms"])) for c in script["commands"]])
+    top = max(script["commands"], key=lambda c: c["stat"]["cpu_ns"])
+    check(f"{who}: commands of the script", top["label"] == hash, [(c["label"], round(c["wall_ms"])) for c in script["commands"]])
+    # How long the script's other commands take depends on the machine.
+    cpu, wait = (top["stat"][k] / 1e6 for k in ("cpu_ns", "runq_ns"))
+    check(f"{who}: CPU time", 1900 < cpu + wait < 2500 and cpu > 600 and script["stat"]["cpu_ns"] >= top["stat"]["cpu_ns"], f"{cpu:.0f} ms, waiting for {wait:.0f} ms")
     after = steps["after_script"]["end_ms"] - steps["after_script"]["start_ms"]
     check(f"{who}: after_script", 300 <= after < 2500 and rec["duration_ms"] < 40000, f"{after:.0f} ms, {rec['duration_ms']:.0f} ms in all")
     late = [p for p in rec["procs"] if not p["start_ms"] <= p["end_ms"] <= rec["duration_ms"] + 50]
