@@ -77,7 +77,7 @@ type bpfEvExec struct {
 	IsWorker uint8
 	Left     uint8
 	JobToken uint8
-	Pad      uint8
+	IsStage  uint8
 	Job      [24]int8
 	File     [128]int8
 	Args     [512]int8
@@ -198,6 +198,7 @@ const (
 	bpfMapScratch      = "scratch"
 	bpfMapTags         = "tags"
 	bpfMapTasks        = "tasks"
+	bpfMapTokenless    = "tokenless"
 	bpfMapWorkers      = "workers"
 	bpfProgOnExec      = "on_exec"
 	bpfProgOnExit      = "on_exit"
@@ -296,17 +297,18 @@ type bpfProgramSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type bpfMapSpecs struct {
-	Builds  *ebpf.MapSpec `ebpf:"builds"`
-	Conns   *ebpf.MapSpec `ebpf:"conns"`
-	Cpus    *ebpf.MapSpec `ebpf:"cpus"`
-	Events  *ebpf.MapSpec `ebpf:"events"`
-	Ids     *ebpf.MapSpec `ebpf:"ids"`
-	Posts   *ebpf.MapSpec `ebpf:"posts"`
-	Procs   *ebpf.MapSpec `ebpf:"procs"`
-	Scratch *ebpf.MapSpec `ebpf:"scratch"`
-	Tags    *ebpf.MapSpec `ebpf:"tags"`
-	Tasks   *ebpf.MapSpec `ebpf:"tasks"`
-	Workers *ebpf.MapSpec `ebpf:"workers"`
+	Builds    *ebpf.MapSpec `ebpf:"builds"`
+	Conns     *ebpf.MapSpec `ebpf:"conns"`
+	Cpus      *ebpf.MapSpec `ebpf:"cpus"`
+	Events    *ebpf.MapSpec `ebpf:"events"`
+	Ids       *ebpf.MapSpec `ebpf:"ids"`
+	Posts     *ebpf.MapSpec `ebpf:"posts"`
+	Procs     *ebpf.MapSpec `ebpf:"procs"`
+	Scratch   *ebpf.MapSpec `ebpf:"scratch"`
+	Tags      *ebpf.MapSpec `ebpf:"tags"`
+	Tasks     *ebpf.MapSpec `ebpf:"tasks"`
+	Tokenless *ebpf.MapSpec `ebpf:"tokenless"`
+	Workers   *ebpf.MapSpec `ebpf:"workers"`
 }
 
 // bpfVariableSpecs contains global variables before they are loaded into the kernel.
@@ -354,17 +356,18 @@ func (o *bpfObjects) Close() error {
 //
 // It can be passed to loadBpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type bpfMaps struct {
-	Builds  *ebpf.Map `ebpf:"builds"`
-	Conns   *ebpf.Map `ebpf:"conns"`
-	Cpus    *ebpf.Map `ebpf:"cpus"`
-	Events  *ebpf.Map `ebpf:"events"`
-	Ids     *ebpf.Map `ebpf:"ids"`
-	Posts   *ebpf.Map `ebpf:"posts"`
-	Procs   *ebpf.Map `ebpf:"procs"`
-	Scratch *ebpf.Map `ebpf:"scratch"`
-	Tags    *ebpf.Map `ebpf:"tags"`
-	Tasks   *ebpf.Map `ebpf:"tasks"`
-	Workers *ebpf.Map `ebpf:"workers"`
+	Builds    *ebpf.Map `ebpf:"builds"`
+	Conns     *ebpf.Map `ebpf:"conns"`
+	Cpus      *ebpf.Map `ebpf:"cpus"`
+	Events    *ebpf.Map `ebpf:"events"`
+	Ids       *ebpf.Map `ebpf:"ids"`
+	Posts     *ebpf.Map `ebpf:"posts"`
+	Procs     *ebpf.Map `ebpf:"procs"`
+	Scratch   *ebpf.Map `ebpf:"scratch"`
+	Tags      *ebpf.Map `ebpf:"tags"`
+	Tasks     *ebpf.Map `ebpf:"tasks"`
+	Tokenless *ebpf.Map `ebpf:"tokenless"`
+	Workers   *ebpf.Map `ebpf:"workers"`
 }
 
 func (m *bpfMaps) Close() error {
@@ -379,6 +382,7 @@ func (m *bpfMaps) Close() error {
 		m.Scratch,
 		m.Tags,
 		m.Tasks,
+		m.Tokenless,
 		m.Workers,
 	)
 }

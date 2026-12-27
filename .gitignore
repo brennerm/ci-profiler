@@ -3,3 +3,4 @@ node_modules/
 .tmp/
 viz/.env
 selfhosted/vm/.state/
+__pycache__/

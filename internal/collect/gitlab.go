@@ -3,7 +3,9 @@ package collect
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -11,8 +13,8 @@ import (
 	"github.com/brennerm/ci-profiler/internal/model"
 )
 
-// A GitLab job is a series of containers, one or two at a time, and nothing on
-// the machine says which is the last. So it is over once none has run for this long.
+// With Docker, a GitLab job is a series of containers, one or two at a time, and nothing
+// on the machine says which is the last. So it is over once none has run for this long.
 // shortcut: reports come that much later, too late if the machine is deleted
 // right after the job. Then watch for the runner removing the containers.
 const gitlabIdle = 10 * time.Second
@@ -68,14 +70,15 @@ func (r *recorder) skipRunning() {
 	}
 }
 
-// container adds a container of a GitLab job that has just started.
-func (r *recorder) container(e *bpfEvExec) {
-	id, err := strconv.ParseUint(cstr(e.Job[:]), 10, 64)
+// gitlabTag adds something of a GitLab job that has just started and has a tag of
+// its own. It returns nil if that job isn't recorded.
+func (r *recorder) gitlabTag(e *bpfEvExec, job, action string) (*job, *tagState) {
+	id, err := strconv.ParseUint(job, 10, 64)
 	j, known := r.gitlab[id]
 	// Other jobs on this machine are none of this one's business.
 	if err != nil || known && j == nil || r.own != nil && r.own["CI_JOB_ID"] != strconv.FormatUint(id, 10) {
 		_ = r.objs.Tags.Delete(e.H.Tag)
-		return
+		return nil, nil
 	}
 	if !known {
 		j = r.newJob(0, e.H.Ts)
@@ -88,7 +91,7 @@ func (r *recorder) container(e *bpfEvExec) {
 	j.ended = 0
 	r.byTag[e.H.Tag] = j
 	i := j.proc(e.H.P, e.H.Tag, e.H.Ts, -1)
-	t := &tagState{Tag: model.Tag{ID: int(e.H.Tag), Root: i, Start: j.ms(e.H.Ts), Action: "service"}}
+	t := &tagState{Tag: model.Tag{ID: int(e.H.Tag), Root: i, Start: j.ms(e.H.Ts), Action: action}}
 	j.tags = append(j.tags, t)
 
 	if len(j.rec.GitLab) == 1 {
@@ -97,7 +100,13 @@ func (r *recorder) container(e *bpfEvExec) {
 			j.rec.GitLab = env
 		}
 	}
-	if e.JobToken == 0 { // a service
+	return j, t
+}
+
+// container adds a container of a GitLab job.
+func (r *recorder) container(e *bpfEvExec) {
+	j, t := r.gitlabTag(e, cstr(e.Job[:]), "service")
+	if j == nil || e.JobToken == 0 { // a service, or in a pod the script's container
 		return
 	}
 	// The first container that isn't a service is always the helper, which prepares the job.
@@ -111,18 +120,55 @@ func (r *recorder) container(e *bpfEvExec) {
 	}
 }
 
+// Where the pods of GitLab Runner's Kubernetes executor have a stage's script.
+var stageScript = regexp.MustCompile(`/scripts-[0-9]+-([0-9]+)/([a-z0-9_]+)$`)
+
+const lastStage = "cleanup_file_variables"
+
+// stage adds a stage of a GitLab job that runs in a pod.
+func (r *recorder) stage(e *bpfEvExec) {
+	args := splitArgs(e.Args[:], e.ArgsLen)
+	m := stageScript.FindStringSubmatch(args[len(args)-1])
+	if m == nil {
+		_ = r.objs.Tags.Delete(e.H.Tag)
+		return
+	}
+	j, t := r.gitlabTag(e, m[1], m[2])
+	if j == nil {
+		return
+	}
+	j.helper = "pod"
+	p := &j.procs[t.Root]
+	if c := j.tag(uint32(p.Tag)); c != nil && c.Action == "service" {
+		c.Action = "pod" // the script's container, which only waits for stages
+	}
+	p.Tag, p.Parent = int(e.H.Tag), -1
+}
+
 // finishGitLab completes the jobs that have had no container for a while.
 func (r *recorder) finishGitLab(now uint64) {
 	if r.own != nil {
 		return // GitLabJob does it
 	}
-	for id, j := range r.gitlab {
+	for _, j := range r.gitlab {
 		if j != nil && j.ended != 0 && now > j.ended+uint64(gitlabIdle) {
-			r.gitlab[id] = nil // a straggler must not replace the report
-			rec := r.finish(j, j.ended)
-			if j.helper != "" { // otherwise something else has a CI_JOB_ID, such as a pod of the Kubernetes executor
-				r.onDone(rec)
-			}
+			r.finishJob(j, j.ended)
 		}
 	}
+}
+
+// finishJob completes a GitLab job.
+func (r *recorder) finishJob(j *job, end uint64) {
+	job := j.rec.GitLab["CI_JOB_ID"]
+	id, _ := strconv.ParseUint(job, 10, 64) // gitlabTag has checked it
+	rec := r.finish(j, end)
+	if j.helper == "" {
+		// Such as a pod that couldn't start, which the runner may replace, or one
+		// with FF_USE_LEGACY_KUBERNETES_EXECUTION_STRATEGY.
+		log.Printf("job %s: its containers ended without a known stage, so they get no report", job)
+		delete(r.gitlab, id)
+		return
+	}
+	r.gitlab[id] = nil // a straggler must not replace the report
+	r.onDone(rec)
 }

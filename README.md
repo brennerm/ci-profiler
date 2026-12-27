@@ -13,7 +13,7 @@ The same agent can be deployed in four ways:
 | [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary, artifact, OpenTelemetry |
 | [GitLab service container](#gitlabcom) | GitLab.com's Linux runners | the job it is added to | one line per job, or a few | artifact |
 | [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine, also [GitLab's](#gitlab-runner) | none | files on the machine, OpenTelemetry |
-| [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods | all jobs of all runner pods on the node | none | files on the node, OpenTelemetry |
+| [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods, also [GitLab Runner's](#gitlab-runner-in-kubernetes) | all jobs of all runner pods on the node | none | files on the node, OpenTelemetry |
 
 You choose which of these [outputs](#outputs) to use.
 
@@ -151,7 +151,7 @@ The same service recognises jobs of GitLab Runner's Docker executor, without any
 - Reports appear 10 seconds after a job's last container ends. If an autoscaler deletes the machine before that, they are lost.
 - With Docker-in-Docker, everything it runs counts for its service container, not for `step_script`.
 - Images that the runner pulls for a job aren't in its report.
-- Other executors, such as shell and Kubernetes, and runners with `pid_mode = "host"` aren't supported.
+- For the Kubernetes executor, use the [DaemonSet](#gitlab-runner-in-kubernetes). Other executors, such as shell, and runners with `pid_mode = "host"` aren't supported.
 
 ## Kubernetes
 
@@ -192,16 +192,29 @@ kubectl -n ci-profiler rollout restart ds/ci-profiler   # reads both
 - What a job fetches from a service in the cluster counts as a download, under the service's name.
 - Steps that ARC runs in separate pods (`containerMode: kubernetes`) aren't recorded, because they don't descend from the runner.
 
+### GitLab Runner in Kubernetes
+
+The same DaemonSet recognises the pods of GitLab Runner's [Kubernetes executor](https://docs.gitlab.com/runner/executors/kubernetes/), without any setting or token. Reports have the stages of GitLab's job log, such as `get_sources`, `step_script` and `upload_artifacts_on_success`, and one entry per service container.
+
+- The agent must run on the nodes with the job pods, not only on the one with GitLab Runner.
+- Reports appear right after a job's last stage. If its pod is killed before that, they appear 10 seconds later.
+- Pulling images and waiting for the pod aren't in the report. It starts with the pod's containers.
+- With Docker-in-Docker, everything it runs counts for its service container, not for `step_script`.
+- Jobs with the feature flag `FF_USE_LEGACY_KUBERNETES_EXECUTION_STRATEGY`, PowerShell or Windows aren't supported.
+- Tested with GitLab Runner 19.7.
+
+### Try it
+
 To try it on k3s in a throwaway VM, which needs Docker and `/dev/kvm`:
 
 ```sh
 make k3s         # boots the VM, installs k3s and deploys the agent
-make k3s-test    # the same, then profiles two test jobs in pods
+make k3s-test    # the same, then profiles test jobs in pods, also with a real GitLab Runner
 kubernetes/ssh.sh sudo k3s kubectl get pods -A
 make k3s-remove  # deletes the VM
 ```
 
-To test with real jobs, install ARC in that VM. The cluster then holds the token of your `gh` command, so remove ARC when you are done:
+To test with real GitHub jobs, install ARC in that VM. The cluster then holds the token of your `gh` command, so remove ARC when you are done:
 
 ```sh
 kubernetes/arc.sh you/repo   # runners for "runs-on: ci-profiler-arc"

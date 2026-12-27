@@ -7,6 +7,21 @@ import (
 	"github.com/brennerm/ci-profiler/internal/model"
 )
 
+func TestGitLabPodStages(t *testing.T) {
+	rec := &model.Recording{GitLab: map[string]string{"CI_JOB_ID": "1"}}
+	for i, action := range []string{"service", "pod", "get_sources", "step_script", "cleanup_file_variables"} {
+		rec.Tags = append(rec.Tags, model.Tag{ID: i + 1, Action: action, Root: i})
+		rec.Procs = append(rec.Procs, model.Proc{Tag: i + 1, Label: "sh"})
+	}
+	var got []string
+	for _, s := range Match(rec, nil, "") {
+		got = append(got, s.Name)
+	}
+	if want := []string{"service: sh", "get_sources", "step_script", "cleanup_file_variables"}; !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestGitLabStages(t *testing.T) {
 	rec := &model.Recording{GitLab: map[string]string{"CI_JOB_ID": "1"}}
 	for i, c := range [][2]string{

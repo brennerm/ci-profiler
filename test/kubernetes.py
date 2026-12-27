@@ -1,13 +1,15 @@
-"""Runs two jobs at once in pods, as ARC's default mode would, and checks what the
-DaemonSet's agent reports. The arguments are a command that works like kubectl.
+"""Runs two jobs at once in pods, as ARC's default mode would, then two with a real
+GitLab Runner and its Kubernetes executor, and checks what the DaemonSet's agent
+reports. The arguments are a command that works like kubectl.
 
 It runs commands through the agent's pod, so nothing has to be reachable from here.
 GitHub's API is played by a pod, which the agent uses while the test runs.
 """
 import json, pathlib, shlex, subprocess, sys, time
+import fakegitlab
 
 KUBECTL, ROOT = sys.argv[1:], pathlib.Path(__file__).resolve().parents[1]
-NS, SECRET, IMAGE = "ci-profiler-test", "hunter2-do-not-leak", "python:3.14-slim"
+NS, SECRET, IMAGE = "ci-profiler-test", fakegitlab.SECRET, "python:3.14-slim"
 OUT = "/var/lib/ci-profiler"
 RUN = str(int(time.time()))  # reports stay on the node, so tell them apart
 failed = []
@@ -89,6 +91,57 @@ def apply(*objects):
     kubectl("apply", "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": list(objects)}))
 
 
+GITLAB = {3: "md5sum", 4: "sha1sum"}
+CONFIG = f"""concurrent = 2
+check_interval = 1
+[[runners]]
+  name = "test"
+  url = "http://gitlab.{NS}.svc"
+  token = "test"
+  executor = "kubernetes"
+  [runners.kubernetes]
+    namespace = "{NS}"
+    image = "alpine"
+"""
+
+
+def gitlab():
+    """Lets a GitLab Runner run two jobs. The first one has a service, which also
+    works after the last stage. The other one had a pod before that couldn't start."""
+    apply(pod("first-try", "true", env={"CI_JOB_ID": f"{RUN}4"}))
+    deadline = time.time() + 60
+    while f"job {RUN}4: its containers ended" not in kubectl("-n", "ci-profiler", "logs", "ds/ci-profiler") and time.time() < deadline:
+        time.sleep(1)
+    download = f"wget -qO /dev/null http://api.{NS}.svc/3000000"
+    # The last command must not pass for a stage of another job.
+    jobs = [fakegitlab.job(int(f"{RUN}{n}"), [f"timeout 2 {cmd} /dev/zero || true", download, "(head -c 50m /dev/zero; sleep 1.5) | tail -c 50m >/dev/null", "echo hi >result", "mkdir -p /tmp/scripts-1-9 && echo true >/tmp/scripts-1-9/x && sh /tmp/scripts-1-9/x"],
+                           ["sleep 0.3"], [{"name": "alpine", "command": ["sh", "-c", "while :; do sleep 0.2; done"]}] * (n == 3)) for n, cmd in GITLAB.items()]
+    apply({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": {"name": "gitlab-runner", "namespace": NS},
+           "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": NS}]},
+          {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "gitlab", "namespace": NS}, "spec": {"selector": {"app": "gitlab"}, "ports": [{"port": 80}]}},
+          pod("gitlab", command=["python3", "-c", (ROOT / "test/fakegitlab.py").read_text(), json.dumps(jobs)]),
+          pod("gitlab-runner", 'echo "$CONFIG" >/etc/gitlab-runner/config.toml; exec gitlab-runner run', env={"CONFIG": CONFIG}, container={"image": "gitlab/gitlab-runner"}, automountServiceAccountToken=True))
+    want, deadline = {f"{RUN}{n}" for n in GITLAB}, time.time() + 240
+    while not want <= set(agent("ls", OUT).split()) and time.time() < deadline:
+        time.sleep(1)
+    print(kubectl("-n", "ci-profiler", "logs", "ds/ci-profiler"))
+    done, deadline = {"states": {}}, time.time() + 20
+    while done["states"] != dict.fromkeys(want, "success") and time.time() < deadline:  # shortly after the report
+        done = json.loads(kubectl("-n", NS, "exec", "gitlab", "--", "python3", "-c", "import urllib.request as u; print(u.urlopen('http://127.0.0.1').read().decode())"))
+    check("GitLab: the runner finished both jobs", done["states"] == dict.fromkeys(want, "success"), done["states"])
+    check("GitLab: one report per job", {d for d in agent("ls", OUT).split() if d.startswith(RUN) or d == "9"} == want | {f"{RUN}1", f"{RUN}2"})
+    if failed:
+        print(kubectl("-n", NS, "logs", "gitlab-runner"), *done["log"].values(), sep="\n")
+        return
+    for n, cmd in GITLAB.items():
+        raw = agent("cat", f"{OUT}/{RUN}{n}/report.json")
+        rec, steps = fakegitlab.verify(check, f"job {n}", raw, f"{RUN}{n}", cmd, ["prepare_script", "get_sources", "step_script", "after_script", "upload_artifacts_on_success", "cleanup_file_variables"], "sh" if n == 3 else None)
+        script = steps["step_script"]
+        check(f"job {n}: ends with its last stage", rec["duration_ms"] - steps["cleanup_file_variables"]["end_ms"] < 1, rec["duration_ms"])
+        check(f"job {n}: download through a service", any(c["host"].startswith(f"api.{NS}.svc") and 3e6 <= c["rx"] < 3.2e6 for c in rec["conns"]), rec["conns"])
+        check(f"job {n}: memory", 48 <= script["mem_peak"] / (1 << 20) < 60, f"{script['mem_peak'] / (1 << 20):.0f} MB")
+
+
 def rollout():
     kubectl("-n", "ci-profiler", "rollout", "status", "ds/ci-profiler", "--timeout=120s")
 
@@ -133,6 +186,8 @@ try:
         written = fetch["stat"]["disk_written"] / (1 << 20)
         check(f"job {n}: disk writes", n * 50 <= written < n * 50 + 3, f"{written:.1f} MB")
         check(f"job {n}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw, rec["lost"])
+    if not failed:
+        gitlab()
 finally:
     kubectl("delete", "namespace", NS, "--ignore-not-found", fail=False)
     # Back to GitHub's real API.
