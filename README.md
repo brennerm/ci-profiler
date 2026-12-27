@@ -56,19 +56,19 @@ permissions:
   contents: read
   actions: read # only needed in private repositories, for step names
 steps:
-  - uses: brennerm/ci-profiler@main
+  - uses: brennerm/ci-profiler@<version>
   - uses: actions/checkout@v7
   - run: npm ci
 ```
 
-Until there is a release, the action has no agent to download. Build one with `make build` and pass its path as `agent-path`.
+Take the version from the [releases](https://github.com/brennerm/ci-profiler/releases), such as `v1.0.0-beta.1`. To use an agent you built yourself, pass its path as `agent-path`.
 
 The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline of steps, commands and image pulls with their download sizes and failures. With `artifact: true`, the full data is also uploaded as the artifact `ci-profile-<job id>`. There are [other outputs](#outputs) too. If the profiler fails, it prints a warning and your job carries on.
 
 Values are sampled every 100 ms. Totals don't depend on that, but for finer graphs of short steps you can set `sample-interval` between `10ms` and `10s`:
 
 ```yaml
-  - uses: brennerm/ci-profiler@main
+  - uses: brennerm/ci-profiler@<version>
     with: { sample-interval: 20ms }
 ```
 
@@ -120,7 +120,7 @@ flowchart LR
     api["GitHub API"] -->|"step names"| agent
 ```
 
-Copy the agent (`make build` puts it in `bin/`) to `/usr/local/bin/ci-profiler` and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Then choose at least one [output](#outputs) in `/etc/ci-profiler/env`, such as files:
+Download the agent for your architecture from the [releases](https://github.com/brennerm/ci-profiler/releases) to `/usr/local/bin/ci-profiler`, make it executable, and install [`selfhosted/ci-profiler.service`](selfhosted/ci-profiler.service). Then choose at least one [output](#outputs) in `/etc/ci-profiler/env`, such as files:
 
 ```sh
 CI_PROFILER_OUT=/var/lib/ci-profiler
@@ -169,14 +169,10 @@ flowchart LR
     api["GitHub API"] -->|"step names"| agent
 ```
 
-There is no published image yet:
-
-1. Run `make agent-image`, which builds `ci-profiler:dev` for your machine's architecture, and push it to a registry your nodes can reach.
-2. Set that image in [`kubernetes/ci-profiler.yaml`](kubernetes/ci-profiler.yaml).
-3. Deploy it:
+Deploy a [release](https://github.com/brennerm/ci-profiler/releases). Its [manifest](kubernetes/ci-profiler.yaml) names the image of the same version, for x86-64 and ARM64:
 
 ```sh
-kubectl apply -f kubernetes/ci-profiler.yaml
+kubectl apply -f https://raw.githubusercontent.com/brennerm/ci-profiler/<version>/kubernetes/ci-profiler.yaml
 # Writes reports to the node. For OpenTelemetry instead, see "Outputs" below.
 kubectl -n ci-profiler create configmap ci-profiler --from-literal=CI_PROFILER_OUT=/var/lib/ci-profiler
 # Only for private repositories: a token that may read Actions.
@@ -249,7 +245,7 @@ The agent can send each finished job to an OpenTelemetry backend or Collector: a
 In the GitHub Action, set the endpoint, and the backend's token if it needs one. The runner must be able to reach it:
 
 ```yaml
-  - uses: brennerm/ci-profiler@main
+  - uses: brennerm/ci-profiler@<version>
     with:
       otlp-endpoint: https://collector.example.com:4318
       otlp-headers: ${{ secrets.OTLP_HEADERS }} # such as Authorization=Bearer%20TOKEN
@@ -334,4 +330,17 @@ make action     # bundles action/ into dist/, which is committed
 
 The kernel code is in `bpf/`. The rest of the agent is Go: `internal/collect` records, `internal/detect` names commands, `internal/steps` matches processes to steps, `internal/report` writes the output, and `internal/otlp` sends it to OpenTelemetry.
 
-To release, run the Release workflow with a version such as `v0.1.0`. It pins the agents' checksums in `action/release.json` and the container image in `gitlab/ci-profiler.yml`, and tags that commit. GitHub creates the image's package as private: after the first release, make it public in the package's settings.
+### Commits and releases
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), and CI checks them: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore` or `revert`, with an optional scope, such as `fix(viz): …`. A `!` before the colon marks a breaking change.
+
+[semantic-release](https://semantic-release.gitbook.io) derives the version and the release notes from them: `feat` raises the minor version, `fix` and `perf` the patch version, and a breaking change the major version. The Release workflow builds the agents and the container image for x86-64 and ARM64, publishes both, and tags a commit that pins them.
+
+- **Beta:** run the workflow on `main`.
+- **Stable:** fast-forward `stable` to `main` and run the workflow on `stable`. Then fast-forward `main` to `stable`, so that the next beta counts from there.
+
+```sh
+gh workflow run release.yml --ref main
+```
+
+GitHub creates the image's package as private: after the first release, make it public in the package's settings.
