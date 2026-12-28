@@ -32,6 +32,13 @@ gantt
     docker build (1.9 s) :61746, 63659
 ```
 
+With [OpenTelemetry](docs/outputs.md#opentelemetry), the same job looks like this in Grafana:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/grafana-dark.png">
+  <img src="docs/grafana-light.png" alt="Grafana dashboard with the trace of a job's steps and processes, above graphs of its CPU use and download rate">
+</picture>
+
 ## What it collects
 
 The agent runs as root, because loading eBPF requires it. Artifacts of public repositories are public, so the report leaves out raw arguments and environment variables:
@@ -70,7 +77,7 @@ Versions in between should work if the next older one in the table does. ARM64 k
 
 ## Outputs
 
-A finished profile only goes where you configure it: to the job summary, an artifact, files on the machine or an OpenTelemetry backend. [Outputs](docs/outputs.md) says which of them each setup has, and shows a job in Grafana.
+A finished profile only goes where you configure it: to the job summary, an artifact, files on the machine or an OpenTelemetry backend. [Outputs](docs/outputs.md) says which of them each setup has.
 
 ## Limits
 
