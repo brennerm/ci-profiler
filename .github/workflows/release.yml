@@ -8,6 +8,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: brennerm/ci-profiler@main
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 } # the version depends on the commits since the last tag
       # No cache, so that nothing from an earlier run ends up in a release.
