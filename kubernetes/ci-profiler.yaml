@@ -1,30 +1,32 @@
 # One agent per node. It records the jobs of all runner pods there.
+# "make chart" generates kubernetes/ci-profiler.yaml from this and the Helm chart.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: ci-profiler
   labels: { pod-security.kubernetes.io/enforce: privileged }
 ---
+# Source: ci-profiler/templates/daemonset.yaml
 apiVersion: apps/v1
 kind: DaemonSet
 metadata: { name: ci-profiler, namespace: ci-profiler }
 spec:
   selector: { matchLabels: { app: ci-profiler } }
   template:
-    metadata: { labels: { app: ci-profiler } }
+    metadata:
+      labels: { app: ci-profiler }
     spec:
       # eBPF reports the node's process IDs, so the agent has to see the same ones.
       hostPID: true
       # Jobs are recognised by their processes, without asking Kubernetes.
       automountServiceAccountToken: false
-      # Runners often have nodes of their own, with taints.
-      tolerations: [{ operator: Exists }]
-      nodeSelector: { kubernetes.io/os: linux }
+      tolerations: [{"operator":"Exists"}]
+      nodeSelector: {"kubernetes.io/os":"linux"}
       containers:
         - name: agent
           image: ghcr.io/brennerm/ci-profiler:v1.0.0-beta.2
           imagePullPolicy: IfNotPresent
-          args: [daemon, -ready, /run/ci-profiler.ready]
+          args: ["daemon","-ready","/run/ci-profiler.ready"]
           # Where reports go. It needs at least one output: files, with
           # CI_PROFILER_OUT=/var/lib/ci-profiler in this ConfigMap, or
           # OpenTelemetry, with the secret below.
@@ -44,7 +46,7 @@ spec:
           readinessProbe:
             exec: { command: [test, -f, /run/ci-profiler.ready] }
             periodSeconds: 2
-          resources: { requests: { cpu: 50m, memory: 64Mi } }
+          resources: {"requests":{"cpu":"50m","memory":"64Mi"}}
           volumeMounts:
             - { name: reports, mountPath: /var/lib/ci-profiler }
             # All of the node's cgroups, to see every pod's DNS answers.

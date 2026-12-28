@@ -9,7 +9,7 @@ A finished profile only goes where you configure it. Outputs don't depend on eac
 | Files, one directory per job | – | – | `CI_PROFILER_OUT=/var/lib/ci-profiler` |
 | [OpenTelemetry](#opentelemetry) | `otlp-endpoint` | `otlp-endpoint` or `OTEL_EXPORTER_OTLP_ENDPOINT` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
-The systemd service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in the ConfigMap `ci-profiler`, except those for OpenTelemetry.
+The systemd service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in `env` in the [Helm chart's values](kubernetes.md), or without Helm in the ConfigMap `ci-profiler`.
 
 ## Files
 
@@ -53,7 +53,7 @@ If only the traces or only the metrics endpoint is set, only those are sent. For
 
 - **systemd:** put them in `/etc/ci-profiler/env`, and make it readable only by root. Then restart the service.
 - **GitLab service container:** GitLab only passes on `variables` from `.gitlab-ci.yml`, not those from the project's settings. For these, use the inputs, such as `otlp-endpoint: $OTEL_EXPORTER_OTLP_ENDPOINT`. On your own runners, that needs GitLab Runner 19.3 or later.
-- **Kubernetes:** add `otlp-endpoint` and `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. Then [restart the DaemonSet](kubernetes.md).
+- **Kubernetes:** set `OTEL_EXPORTER_OTLP_ENDPOINT` as above, and add `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. The endpoint can also be in the secret, as `otlp-endpoint`. Then [restart the DaemonSet](kubernetes.md).
 
 The agent retries for up to a minute, or 20 seconds if it has to stop. After that, the profile is lost unless another output has the report: then run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
 

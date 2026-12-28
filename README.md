@@ -59,14 +59,14 @@ The agent runs as root, because loading eBPF requires it. Artifacts of public re
 - **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
-This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary.
+This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary, or with the Helm chart, files on the node.
 
 ## Compatibility
 
 | | Managed runner | Self-hosted runner | Kubernetes runner |
 |---|---|---|---|
-| **GitHub Actions** | ✅ [Action](docs/github-action.md) | ✅ [systemd service](docs/self-hosted.md) | ✅ [DaemonSet](docs/kubernetes.md) |
-| **GitLab CI** | ✅ [Service container](docs/gitlab-com.md) | ✅ [systemd service](docs/self-hosted.md#gitlab-runner) (Docker executor) | ✅ [DaemonSet](docs/kubernetes.md#gitlab-runner-in-kubernetes) |
+| **GitHub Actions** | ✅ [Action](docs/github-action.md) | ✅ [systemd service](docs/self-hosted.md) | ✅ [Helm chart](docs/kubernetes.md) |
+| **GitLab CI** | ✅ [Service container](docs/gitlab-com.md) | ✅ [systemd service](docs/self-hosted.md#gitlab-runner) (Docker executor) | ✅ [Helm chart](docs/kubernetes.md#gitlab-runner-in-kubernetes) |
 
 Each entry links to its setup guide. All of them need root (a privileged container on Kubernetes), because the agent loads eBPF programs into the kernel.
 

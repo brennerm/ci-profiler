@@ -12,7 +12,7 @@ CLIENT := -v /var/run/docker.sock:/var/run/docker.sock -v $(shell command -v doc
 # Real eBPF: root, and the host's processes and cgroups.
 ROOT := $(CONTAINER) --privileged --pid=host --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $(CLIENT) $(IMAGE) sh -ec
 
-.PHONY: image generate check build action test overhead overhead-builds viz viz-load viz-stop vm vm-runner vm-watch vm-remove agent-image k3s k3s-test k3s-remove
+.PHONY: image generate check build action test overhead overhead-builds viz viz-load viz-stop vm vm-runner vm-watch vm-remove agent-image chart k3s k3s-test k3s-remove
 image:
 	mkdir -p $(CACHE)
 	docker build -t $(IMAGE) -f Dockerfile.dev .
@@ -67,6 +67,12 @@ vm-remove:
 K3S := v1.36.1+k3s1
 agent-image: build
 	docker build -q -t ci-profiler:dev -f kubernetes/Dockerfile bin
+# Packages the Helm chart, and generates the manifest for those without Helm from it.
+HELM := docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -v $(CURDIR):/apps -w /apps alpine/helm:3
+chart:
+	mkdir -p bin
+	$(HELM) package kubernetes/chart -d bin
+	{ cat kubernetes/namespace.yaml; $(HELM) template ci-profiler kubernetes/chart -n ci-profiler --set env=null; } >kubernetes/ci-profiler.yaml
 k3s: agent-image
 	VM_NAME=ci-profiler-k3s VM_PORT=2223 KUBE_PORT=6443 MEMORY=4G $(VM)/create.sh $(IMG_URL) $(IMG)
 	kubernetes/k3s.sh $(K3S)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# k3s.sh VERSION: installs k3s in its VM if needed, and deploys the agent image to it.
+# k3s.sh VERSION: installs k3s in its VM if needed, and deploys the agent image to it with the Helm chart.
 #
 # A VM rather than k3s in a container or kind: there, a node's process IDs would
 # not be the kernel's, so the agent couldn't look up what eBPF reports.
@@ -36,7 +36,6 @@ until sudo k3s kubectl get node ci-profiler-k3s >/dev/null 2>&1; do sleep 1; don
 sudo k3s kubectl wait --for=condition=Ready node/ci-profiler-k3s --timeout=120s
 R
 docker save ci-profiler:dev | ./ssh.sh 'sudo k3s ctr images import - >/dev/null'
-sed 's|image: .*|image: ci-profiler:dev|' ci-profiler.yaml | ./ssh.sh 'sudo k3s kubectl apply -f -'
-./ssh.sh 'sudo k3s kubectl -n ci-profiler create configmap ci-profiler --from-literal=CI_PROFILER_OUT=/var/lib/ci-profiler --dry-run=client -o yaml | sudo k3s kubectl apply -f -'
+./helm.sh upgrade --install ci-profiler chart -n ci-profiler --create-namespace --set image.repository=ci-profiler,image.tag=dev
 # The tag stays the same, so Kubernetes doesn't notice a new image.
 ./ssh.sh 'sudo k3s kubectl -n ci-profiler rollout restart ds/ci-profiler && sudo k3s kubectl -n ci-profiler rollout status ds/ci-profiler --timeout=180s'
