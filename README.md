@@ -31,6 +31,18 @@ gantt
     docker build (1.9 s) :61746, 63659
 ```
 
+## What it collects
+
+The agent runs as root, because loading eBPF requires it. Artifacts of public repositories are public, so the report leaves out raw arguments and environment variables:
+
+- **Commands:** a known tool with its subcommand (`npm ci`), or the program's name, plus the script's file name for interpreters (`node install.js`).
+- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps, or `CI_JOB_ID` on GitLab. Whether there is a `CI_JOB_TOKEN` tells the job's own containers from services; its value isn't kept.
+- **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit. On GitLab, the same about the pipeline.
+- **Images:** names and tags of pulled images, and their number of layers and size.
+- **Network:** host names, ports and byte counts. No URLs or contents.
+
+This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary.
+
 ## Compatibility
 
 | | Managed runner | Self-hosted runner | Kubernetes runner |
@@ -93,7 +105,7 @@ Values are sampled every 100 ms. Totals don't depend on that, but for finer grap
     with: { sample-interval: 20ms }
 ```
 
-During a parallel compile on a 16-core machine, the agent used about 2% of one core at 100 ms and 11% at 10 ms. Longer intervals than 100 ms saved little. `test/overhead.py` compares them on your machine.
+During a parallel compile on a 16-core machine, the agent used about 2% of one core at 100 ms and 11% at 10 ms. Longer intervals than 100 ms saved little.
 
 ### Containers
 
@@ -288,15 +300,3 @@ The dashboard is [`viz/grafana/job.json`](viz/grafana/job.json), with Tempo and 
 - Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.
 - Downloads cover TCP only, not HTTP/3.
 - "Busy", "Network" and so on are estimates: each sample of a step gets one label.
-
-## What it collects
-
-The agent runs as root, because loading eBPF requires it. Artifacts of public repositories are public, so the report leaves out raw arguments and environment variables:
-
-- **Commands:** a known tool with its subcommand (`npm ci`), or the program's name, plus the script's file name for interpreters (`node install.js`).
-- **Environment of your processes:** only `GITHUB_ACTION`, to match them to steps, or `CI_JOB_ID` on GitLab. Whether there is a `CI_JOB_TOKEN` tells the job's own containers from services; its value isn't kept.
-- **Workflow run:** repository, workflow, run ID, attempt, event, branch and commit. On GitLab, the same about the pipeline.
-- **Images:** names and tags of pulled images, and their number of layers and size.
-- **Network:** host names, ports and byte counts. No URLs or contents.
-
-This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary.
