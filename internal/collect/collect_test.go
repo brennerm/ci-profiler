@@ -3,7 +3,9 @@ package collect
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -124,6 +126,40 @@ func TestProcFile(t *testing.T) {
 	for range 2 {
 		if total, avail := machineMemory(real.read()); total == 0 || avail == 0 || avail > total {
 			t.Errorf("meminfo: got %d and %d", total, avail)
+		}
+	}
+}
+
+// A program that replaces itself while its variables are read must not look like one with fewer of them.
+func TestJobEnvDuringExec(t *testing.T) {
+	const again = `[ "$1" = 0 ] || exec sh -c "$0" "$0" $(($1 - 1))`
+	cmd := exec.Command("sh", "-c", again, again, "1000")
+	cmd.Env = []string{"FIRST=1"}
+	for i := range 100 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("FILLER%d=%s", i, strings.Repeat("x", 1000)))
+	}
+	cmd.Env = append(cmd.Env, "LAST=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	for complete, partial := 0, 0; ; {
+		select {
+		case err := <-done:
+			if err != nil || complete == 0 || partial > 0 {
+				t.Errorf("%d complete, %d partial, %v", complete, partial, err)
+			}
+			return
+		default:
+		}
+		// The shell passes them on in another order, so either one can be missing.
+		if env, ok := jobEnv(cmd.Process.Pid, []string{"FIRST", "LAST"}); ok {
+			if len(env) == 2 {
+				complete++
+			} else {
+				partial++
+			}
 		}
 	}
 }

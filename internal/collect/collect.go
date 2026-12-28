@@ -598,12 +598,21 @@ func jobEnv(pid int, names []string) (map[string]string, bool) {
 	if inContainer {
 		return nil, false
 	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-	if err != nil || len(b) == 0 {
+	f, err := os.Open(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	// In one read, because the file seems to end as soon as the process runs
+	// another program. shortcut: 2 MB is the usual limit for variables and
+	// arguments, read more if someone raises it with ulimit -s.
+	b := make([]byte, 2<<20)
+	n, err := f.Read(b)
+	if err != nil {
 		return nil, false
 	}
 	env := map[string]string{}
-	for _, kv := range bytes.Split(b, []byte{0}) {
+	for _, kv := range bytes.Split(b[:n], []byte{0}) {
 		k, v, _ := bytes.Cut(kv, []byte{'='})
 		if slices.Contains(names, string(k)) {
 			env[string(k)] = string(v)
