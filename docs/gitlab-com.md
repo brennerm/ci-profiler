@@ -12,9 +12,20 @@ build:
     - npm ci
 ```
 
-The report is in the job's artifacts, in `ci-profile/`.
+The report is in the job's artifacts, in `ci-profile/`. To send it to [OpenTelemetry](outputs.md#opentelemetry) as well, set the same inputs as in the GitHub Action:
 
-- If a job has its own `services`, `after_script` or `artifacts: paths`, they replace those of [the template](../gitlab/ci-profiler.yml). Copy its lines there, with the service first and `finish` last.
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/brennerm/ci-profiler/<version>/gitlab/ci-profiler.yml
+    inputs:
+      otlp-endpoint: https://collector.example.com:4318
+      otlp-headers: $OTLP_HEADERS # a masked CI/CD variable, such as Authorization=Bearer%20TOKEN
+      artifact: false # if you only want OpenTelemetry
+```
+
+`OTEL_EXPORTER_OTLP_*` variables of the job work too. If sending fails, the job's log says why. That can take 20 seconds.
+
+- If a job has its own `services`, `after_script` or `artifacts: paths`, they replace those of [the template](../gitlab/ci-profiler.yml). Copy its lines there, with the service first and `finish` last, and with values instead of `$[[ inputs… ]]`.
 - Later stages, such as the upload of artifacts, aren't in the report, because it is one of them.
 - There is no report if the job runs into its timeout, because GitLab then skips `after_script`.
 - It also works on your own runners with the Docker executor and `privileged = true`. Memory needs Linux 6.7 or later there.

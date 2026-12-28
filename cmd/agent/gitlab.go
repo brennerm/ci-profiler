@@ -6,16 +6,19 @@ import (
 	_ "embed"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/brennerm/ci-profiler/internal/collect"
 	"github.com/brennerm/ci-profiler/internal/model"
+	"github.com/brennerm/ci-profiler/internal/otlp"
 	"github.com/brennerm/ci-profiler/internal/report"
 )
 
@@ -28,6 +31,7 @@ var finishScript []byte
 func gitlab(args []string) error {
 	fs := flag.NewFlagSet("gitlab", flag.ExitOnError)
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
+	artifact := fs.Bool("artifact", true, "hand the report to the job, for its artifacts")
 	_ = fs.Parse(args)
 	if err := collect.CheckInterval(*interval); err != nil {
 		return err
@@ -37,6 +41,24 @@ func gitlab(args []string) error {
 		return errors.New("CI_BUILDS_DIR and CI_JOB_ID must be set, as GitLab does for the services of a job")
 	}
 	dir := filepath.Join(builds, ".ci-profiler")
+	var outs []output
+	if *artifact {
+		// Volumes can outlive jobs, so this also deletes reports of earlier ones.
+		outs = append(outs, &files{dir: dir, maxAge: 24 * time.Hour})
+	}
+	// For the job's log, because nobody sees this one.
+	var messages strings.Builder
+	exporter, err := otlp.FromEnv(otlpEnv(os.Getenv))
+	switch {
+	case err != nil && !*artifact:
+		return err
+	case err != nil:
+		fmt.Fprintln(&messages, "ci-profiler: nothing was sent to OpenTelemetry:", err)
+	case exporter != nil:
+		outs = append(outs, backend{exporter})
+	case !*artifact:
+		return errors.New(`no output is on: set "artifact" or "otlp-endpoint"`)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -80,9 +102,27 @@ func gitlab(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Volumes can outlive jobs, so this also deletes reports of earlier ones.
-	f := &files{dir: dir, maxAge: 24 * time.Hour}
-	return f.put(ctx, buildGitLab(rec))
+	rep := buildGitLab(rec)
+	for _, o := range outs {
+		if err := o.put(ctx, rep); err != nil {
+			fmt.Fprintf(&messages, "ci-profiler: the profile didn't get to %s completely: %v\n", o, err)
+		} else if _, ok := o.(backend); ok { // the script says it for the files
+			fmt.Fprintf(&messages, "ci-profiler: sent the profile to %s\n", o)
+		}
+	}
+	return writeFile(filepath.Join(dir, "done-"+id), []byte(messages.String()))
+}
+
+// otlpEnv takes the template's inputs, or OpenTelemetry's standard variables if no input has an
+// endpoint. It never mixes them, because a token for one backend must not get to another.
+func otlpEnv(env func(string) string) func(string) string {
+	input := func(name string) string { return env(strings.Replace(name, "OTEL_EXPORTER", "CI_PROFILER", 1)) }
+	for _, name := range []string{"ENDPOINT", "TRACES_ENDPOINT", "METRICS_ENDPOINT"} {
+		if input("OTEL_EXPORTER_OTLP_"+name) != "" {
+			return input
+		}
+	}
+	return env
 }
 
 // buildGitLab needs nothing but the recording.

@@ -2,14 +2,14 @@
 
 A finished profile only goes where you configure it. Outputs don't depend on each other: use one or several, and if one fails, the others still work. Without any, the agent doesn't record.
 
-| Output | GitHub Action | Service and DaemonSet |
-|---|---|---|
-| Job summary | `summary`, on by default | – |
-| Artifact with the full report | `artifact: true` | – |
-| Files, one directory per job | – | `CI_PROFILER_OUT=/var/lib/ci-profiler` |
-| [OpenTelemetry](#opentelemetry) | `otlp-endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| Output | GitHub Action | GitLab service container | Service and DaemonSet |
+|---|---|---|---|
+| Job summary | `summary`, on by default | – | – |
+| Artifact with the full report | `artifact: true` | `artifact`, on by default | – |
+| Files, one directory per job | – | – | `CI_PROFILER_OUT=/var/lib/ci-profiler` |
+| [OpenTelemetry](#opentelemetry) | `otlp-endpoint` | `otlp-endpoint` or `OTEL_EXPORTER_OTLP_ENDPOINT` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
-The service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in the ConfigMap `ci-profiler`, except those for OpenTelemetry.
+The systemd service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in the ConfigMap `ci-profiler`, except those for OpenTelemetry.
 
 ## Files
 
@@ -30,9 +30,19 @@ In the GitHub Action, set the endpoint, and the backend's token if it needs one.
       otlp-headers: ${{ secrets.OTLP_HEADERS }} # such as Authorization=Bearer%20TOKEN
 ```
 
-The systemd service and the DaemonSet use OpenTelemetry's standard variables:
+The [GitLab service container](gitlab-com.md) has the same inputs. Put the token in a masked CI/CD variable:
 
-| Variable | Action input | |
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/brennerm/ci-profiler/<version>/gitlab/ci-profiler.yml
+    inputs:
+      otlp-endpoint: https://collector.example.com:4318
+      otlp-headers: $OTLP_HEADERS # such as Authorization=Bearer%20TOKEN
+```
+
+The systemd service and the DaemonSet use OpenTelemetry's standard variables. So does the GitLab service container if no input has an endpoint:
+
+| Variable | Input | |
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `otlp-endpoint` | base URL: `/v1/traces` and `/v1/metrics` are added |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `otlp-traces-endpoint` | full URL for traces |
@@ -42,6 +52,7 @@ The systemd service and the DaemonSet use OpenTelemetry's standard variables:
 If only the traces or only the metrics endpoint is set, only those are sent. For separate headers, there are also `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`.
 
 - **systemd:** put them in `/etc/ci-profiler/env`, and make it readable only by root. Then restart the service.
+- **GitLab service container:** GitLab only passes on `variables` from `.gitlab-ci.yml`, not those from the project's settings. For these, use the inputs, such as `otlp-endpoint: $OTEL_EXPORTER_OTLP_ENDPOINT`. On your own runners, that needs GitLab Runner 19.3 or later.
 - **Kubernetes:** add `otlp-endpoint` and `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. Then [restart the DaemonSet](kubernetes.md).
 
 The agent retries for up to a minute, or 20 seconds if it has to stop. After that, the profile is lost unless another output has the report: then run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
