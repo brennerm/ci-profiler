@@ -21,7 +21,7 @@ gantt
     section Start database
     Whole step (39.3 s, ↓ 117.2 MB) :done, 17835, 57148
     docker run (39.3 s, ↓ 117.2 MB) :17837, 57147
-    Pull postgres 17-alpine (39.0 s, ↓ ≥ 115.3 MB) :active, 17853, 56839
+    Pull postgres 17-alpine (39.0 s, ↓ ≥ 115.3 MB) :17853, 56839
     section Test
     Whole step (8.5 s) :done, 57149, 65672
     go vet (5.7 s) :57151, 62855
