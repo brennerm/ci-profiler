@@ -520,7 +520,8 @@ func (r *Report) excess() (res []string) {
 }
 
 // timeline draws each step with its longest commands and image pulls. The tags
-// only pick styles, whose colors depend on the version of Mermaid.
+// only pick styles, whose colors depend on the version of Mermaid. Not "active":
+// in the dark theme, its labels are unreadable next to a bar.
 func (r *Report) timeline(p func(string, ...any)) {
 	rec := r.Recording
 	type bar struct {
@@ -581,7 +582,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 			case x.Layers == 0 && x.Shared > 0:
 				note = ", shared download"
 			}
-			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers, note})
+			bars = append(bars, bar{step(x.Tag), crit(x.Failed), "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers, note})
 		}
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })

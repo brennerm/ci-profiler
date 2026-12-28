@@ -107,16 +107,16 @@ gantt
     section build
     Whole step (5.0 s, ↓ 5.9 MB, ↑ 3.5 MB) :done, crit, 0, 5000
     npm ci (2.0 s, ↓ 5.0 MB, ↑ 1.5 MB) :0, 2000
-    Pull node 24 (1.5 s, ↓ 50.0 MB) :active, 100, 1600
-    Pull redis (1.5 s, ↓ ≥ 50.0 MB) :active, 200, 1700
-    Pull node 24 (1.4 s, shared download) :active, 210, 1610
-    Pull nats (1.5 s, ↓ size unknown) :active, 220, 1720
+    Pull node 24 (1.5 s, ↓ 50.0 MB) :100, 1600
+    Pull redis (1.5 s, ↓ ≥ 50.0 MB) :200, 1700
+    Pull node 24 (1.4 s, shared download) :210, 1610
+    Pull nats (1.5 s, ↓ size unknown) :220, 1720
     npm ci (3.0 s, ↑ 2.0 MB) :crit, 2000, 5000
     OOM killed node (after 4.0 s) :milestone, crit, 4000, 4000
     section short
     Whole step (500 ms) :done, 6000, 6500
     section Outside of steps
-    Pull gone (1.5 s) :active, crit, 7000, 8500
+    Pull gone (1.5 s) :crit, 7000, 8500
     OOM killed java (after 8.0 s) :milestone, crit, 8000, 8000
 ` + "```"
 	if !strings.Contains(md, want) {
