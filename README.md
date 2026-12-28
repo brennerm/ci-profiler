@@ -32,7 +32,7 @@ gantt
     docker build (1.9 s) :61746, 63659
 ```
 
-With [OpenTelemetry](docs/outputs.md#opentelemetry), the same job looks like this in Grafana:
+Here's the same pipeline shown in a Grafana dashboard
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/grafana-dark.png">
