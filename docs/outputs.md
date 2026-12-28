@@ -1,0 +1,62 @@
+# Outputs
+
+A finished profile only goes where you configure it. Outputs don't depend on each other: use one or several, and if one fails, the others still work. Without any, the agent doesn't record.
+
+| Output | GitHub Action | Service and DaemonSet |
+|---|---|---|
+| Job summary | `summary`, on by default | – |
+| Artifact with the full report | `artifact: true` | – |
+| Files, one directory per job | – | `CI_PROFILER_OUT=/var/lib/ci-profiler` |
+| [OpenTelemetry](#opentelemetry) | `otlp-endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+
+The service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in the ConfigMap `ci-profiler`, except those for OpenTelemetry.
+
+## Files
+
+Each job gets a directory with `report.json` and `summary.md`. They are deleted after 30 days, and the oldest ones earlier if all together need more than 5 GB. `CI_PROFILER_KEEP_DAYS` and `CI_PROFILER_KEEP_MB` change that, with `0` for no limit. Directories with other files in them are never deleted.
+
+The service can only write to `/var/lib/ci-profiler`. For another place, change `StateDirectory` too.
+
+## OpenTelemetry
+
+The agent can send each finished job to an OpenTelemetry backend or Collector: a trace of its steps and processes, and metrics of what they used. If sending fails, the job carries on, and the log says why.
+
+In the GitHub Action, set the endpoint, and the backend's token if it needs one. The runner must be able to reach it:
+
+```yaml
+  - uses: brennerm/ci-profiler@<version>
+    with:
+      otlp-endpoint: https://collector.example.com:4318
+      otlp-headers: ${{ secrets.OTLP_HEADERS }} # such as Authorization=Bearer%20TOKEN
+```
+
+The systemd service and the DaemonSet use OpenTelemetry's standard variables:
+
+| Variable | Action input | |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `otlp-endpoint` | base URL: `/v1/traces` and `/v1/metrics` are added |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `otlp-traces-endpoint` | full URL for traces |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | `otlp-metrics-endpoint` | full URL for metrics |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `otlp-headers` | `key=value,key2=value2`, percent-encoded |
+
+If only the traces or only the metrics endpoint is set, only those are sent. For separate headers, there are also `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`.
+
+- **systemd:** put them in `/etc/ci-profiler/env`, and make it readable only by root. Then restart the service.
+- **Kubernetes:** add `otlp-endpoint` and `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. Then [restart the DaemonSet](kubernetes.md).
+
+The agent retries for up to a minute, or 20 seconds if it has to stop. After that, the profile is lost unless another output has the report: then run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
+
+<details><summary>Screenshot: the same job as the README's timeline, in Grafana</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="grafana-dark.png">
+  <img src="grafana-light.png" alt="Grafana dashboard with the trace of a job's steps and processes, above graphs of its CPU use and download rate">
+</picture>
+
+The dashboard is [`viz/grafana/job.json`](../viz/grafana/job.json), with Tempo and Prometheus as data sources.
+
+</details>
+
+- Only protobuf over HTTP is supported, usually on port 4318. For a backend that only takes gRPC, put a Collector in between.
+- Jobs are sent when they end, so timestamps are as old as the job is long. Prometheus needs `out_of_order_time_window` for that, as in [`viz/prometheus.yml`](../viz/prometheus.yml).
+- Processes shorter than 5 ms are only counted. Several metrics have the job ID as a label, so each job adds new series, which some hosted backends charge for.
