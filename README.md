@@ -64,7 +64,7 @@ The architecture and `uname -r` decide whether the agent runs, not the distribut
 | 6.1 | Debian 12 | **yes** | no |
 | 6.8 | Ubuntu 24.04 | **yes** | **yes** |
 | 6.12 | Debian 13 | **yes** | **yes** |
-| 7.0 | Ubuntu 26.04 | **yes** | not tested |
+| 7.0 | Ubuntu 26.04 | **yes** | **yes** |
 
 Versions in between should work if the next older one in the table does. ARM64 kernels before about 6.4 can't run some of the agent's eBPF programs, so it doesn't start there. The kernel also needs type information in `/sys/kernel/btf/vmlinux`, which these distributions include.
 
