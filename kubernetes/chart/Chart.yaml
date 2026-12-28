@@ -2,7 +2,7 @@ apiVersion: v2
 name: ci-profiler
 description: Profiles the jobs of GitHub Actions runners, also with Actions Runner Controller, and of GitLab Runner's Kubernetes executor
 type: application
-home: https://github.com/brennerm/ci-profiler
+sources: [https://github.com/brennerm/ci-profiler]
 # Releases set both.
 version: 1.0.0-beta.2
 appVersion: v1.0.0-beta.2

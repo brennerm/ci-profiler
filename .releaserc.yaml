@@ -21,11 +21,14 @@ plugins:
         sed -i "s|$image:.*|$image:$version|" gitlab/ci-profiler.yml
         sed -i "s|^version: .*|version: ${nextRelease.version}|; s|^appVersion: .*|appVersion: $version|" kubernetes/chart/Chart.yaml
         make chart
+        # With the login to ghcr.io from release.yml.
+        docker run --rm -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" -v "$PWD/bin:/apps:ro" alpine/helm:3 \
+          push "ci-profiler-${nextRelease.version}.tgz" oci://ghcr.io/brennerm/charts
   - - "@semantic-release/git"
     - assets: [action/release.json, dist, gitlab/ci-profiler.yml, kubernetes/chart/Chart.yaml, kubernetes/ci-profiler.yaml]
       message: "chore(release): ${nextRelease.version}"
   - - "@semantic-release/github"
-    - assets: [bin/agent-linux-*, bin/ci-profiler-*.tgz]
+    - assets: bin/agent-linux-*
       successComment: false
       failComment: false
       failTitle: false

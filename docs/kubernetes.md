@@ -14,15 +14,14 @@ flowchart LR
     api["GitHub API"] -->|"step names"| agent
 ```
 
-Install the [Helm chart](../kubernetes/chart) of a [release](https://github.com/brennerm/ci-profiler/releases). The same installation covers GitHub Actions, ARC and GitLab Runner:
+Install the [Helm chart](../kubernetes/chart) with the version of a [release](https://github.com/brennerm/ci-profiler/releases), without the `v`. The same installation covers GitHub Actions, ARC and GitLab Runner:
 
 ```sh
 kubectl create namespace ci-profiler
 kubectl label namespace ci-profiler pod-security.kubernetes.io/enforce=privileged
 # Only for private repositories on GitHub: a token that may read Actions.
 kubectl -n ci-profiler create secret generic ci-profiler --from-literal=token="$(cat path/to/token)"
-helm upgrade --install ci-profiler -n ci-profiler \
-  https://github.com/brennerm/ci-profiler/releases/download/v<version>/ci-profiler-<version>.tgz
+helm upgrade --install ci-profiler oci://ghcr.io/brennerm/charts/ci-profiler --version <version> -n ci-profiler
 ```
 
 By default, it writes [files](outputs.md#files) to `/var/lib/ci-profiler` on each node. Change that and more in your own values:
