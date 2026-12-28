@@ -106256,13 +106256,14 @@ function outputs() {
   if (!Object.values(res).some(Boolean)) throw new Error('no output is on: set "summary", "artifact" or "otlp-endpoint"');
   return res;
 }
-function upToDate(steps, since) {
+function upToDate(steps, started) {
   const current = steps.findLastIndex((s) => s.status === "in_progress");
-  return current > 0 && Date.parse(steps[current].started_at) >= Math.floor(since / 1e3) * 1e3 && steps.slice(0, current).every((s) => s.status === "completed");
+  const ran = steps.filter((s) => Date.parse(s.started_at) <= started && !(Date.parse(s.completed_at) < Math.floor(started / 1e3) * 1e3));
+  return current > 0 && ran.some((s) => steps[current].name === `Post ${s.name}`) && steps.slice(0, current).every((s) => s.status === "completed");
 }
 
 // action/post.js
-async function fetchJob(id, since) {
+async function fetchJob(id) {
   const url2 = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/jobs/${id}`;
   let job;
   for (let i = 0; i < 10; i++) {
@@ -106273,12 +106274,11 @@ async function fetchJob(id, since) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     job = await res.json();
-    if (upToDate(job.steps ?? [], since)) break;
+    if (upToDate(job.steps ?? [], Number(process.env.STATE_started))) break;
   }
   return job;
 }
 guard(async () => {
-  const since = Date.now() - process.uptime() * 1e3;
   const { STATE_agent: agent, STATE_pid: pid } = process.env;
   if (!agent || !pid) return;
   (0, import_node_child_process.execFileSync)("sudo", ["-n", "kill", "-TERM", pid]);
@@ -106288,7 +106288,7 @@ guard(async () => {
   const id = input("job-id");
   const args = ["report", "-in", file("recording.json"), "-job-id", id, "-self", process.env.GITHUB_ACTION];
   try {
-    const { name, steps } = await fetchJob(id, since);
+    const { name, steps } = await fetchJob(id);
     import_node_fs3.default.writeFileSync(file("job.json"), JSON.stringify({ name, steps }));
     args.push("-steps", file("job.json"));
   } catch (e) {

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -565,8 +566,8 @@ func (r *Report) timeline(p func(string, ...any)) {
 		return len(r.Steps) // outside of them, drawn last
 	}
 	for _, x := range rec.Pulls {
-		if x.End-x.Start >= 1000 {
-			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + x.Image, x.Start, x.End, x.Size, 0, x.Sized < x.Layers})
+		if x.End-x.Start >= 1000 { // without the registry, because long labels run over the step names
+			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers})
 		}
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })
@@ -588,22 +589,37 @@ func (r *Report) timeline(p func(string, ...any)) {
 		return all[i].start < all[j].start
 	})
 	clean := strings.NewReplacer(":", " ", ";", " ", "#", " ", ",", " ", "`", "", "\n", " ").Replace
-	section := func(step int) string {
-		name := []rune("Outside of steps")
-		if step < len(r.Steps) {
-			name = []rune(clean(r.Steps[step].Name))
-		}
-		return string(name[:min(30, len(name))])
-	}
 	pad := 75 // Mermaid's default, in pixels. Longer names would run into the bars.
+	end := 0.0
+	section, count := map[int]string{}, map[string]int{}
 	for _, x := range all {
-		pad = max(pad, 15+7*utf8.RuneCountInString(section(x.step)))
+		end = max(end, x.end)
+		if section[x.step] != "" {
+			continue
+		}
+		name := "Outside of steps"
+		if x.step < len(r.Steps) {
+			name = clean(r.Steps[x.step].Name)
+		}
+		if c := []rune(name); len(c) > 30 {
+			name = string(c[:29]) + "…"
+		}
+		count[name]++
+		if n := count[name]; n > 1 { // Mermaid mixes up the bars of sections with the same name
+			name += fmt.Sprintf(" (%d)", n)
+		}
+		section[x.step] = name
+		pad = max(pad, 15+7*utf8.RuneCountInString(name))
 	}
-	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded, from 1 MB.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %%M:%%S", pad)
+	axis := "%M:%S"
+	if end-all[0].start < 7500 { // Mermaid then draws several lines per second
+		axis += ".%L"
+	}
+	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded, from 1 MB.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
 	last := -1
 	for _, x := range all {
 		if x.step != last {
-			p("    section %s", section(x.step))
+			p("    section %s", section[x.step])
 			last = x.step
 		}
 		detail := dur(x.end - x.start)

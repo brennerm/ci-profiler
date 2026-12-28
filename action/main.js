@@ -20,6 +20,7 @@ async function getAgent() {
 }
 
 guard(async () => {
+	const started = Date.now() - process.uptime() * 1000;
 	if (process.platform !== 'linux') throw new Error('only Linux runners are supported');
 	const { summary, artifact, otlp } = outputs();
 	const places = [summary && 'the job summary', artifact && 'an artifact', otlp && 'OpenTelemetry'].filter(Boolean);
@@ -39,7 +40,7 @@ guard(async () => {
 	child.unref();
 	for (let i = 0; i < 100 && !exited; i++) {
 		if (fs.existsSync(file('ready'))) {
-			fs.appendFileSync(process.env.GITHUB_STATE, `agent=${agent}\npid=${read('ready')}\n`);
+			fs.appendFileSync(process.env.GITHUB_STATE, `agent=${agent}\npid=${read('ready')}\nstarted=${started}\n`);
 			console.log(`Recording. At the end of the job, the profile goes to ${places.join(' and ')}.`);
 			return;
 		}

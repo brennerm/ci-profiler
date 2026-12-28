@@ -46,14 +46,16 @@ export function outputs() {
 }
 
 /**
- * Whether the API's steps include the one that started at `since` (ms). While the API is behind,
- * its running step is an earlier one. It truncates times to seconds.
+ * Whether the API's steps are current: the one that runs is the profiler's post step. While the API is
+ * behind, it's an earlier one. `started` is when the profiler's main step ran, in ms. The API truncates
+ * times to seconds, so they can't tell apart short steps at the end of the job, but the names can.
  */
-export function upToDate(steps, since) {
+export function upToDate(steps, started) {
 	const current = steps.findLastIndex((s) => s.status === 'in_progress');
+	const ran = steps.filter((s) => Date.parse(s.started_at) <= started && !(Date.parse(s.completed_at) < Math.floor(started / 1000) * 1000));
 	return (
 		current > 0 &&
-		Date.parse(steps[current].started_at) >= Math.floor(since / 1000) * 1000 &&
+		ran.some((s) => steps[current].name === `Post ${s.name}`) &&
 		steps.slice(0, current).every((s) => s.status === 'completed')
 	);
 }

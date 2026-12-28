@@ -88,6 +88,7 @@ async function getAgent() {
   return file("agent");
 }
 guard(async () => {
+  const started = Date.now() - process.uptime() * 1e3;
   if (process.platform !== "linux") throw new Error("only Linux runners are supported");
   const { summary, artifact, otlp } = outputs();
   const places = [summary && "the job summary", artifact && "an artifact", otlp && "OpenTelemetry"].filter(Boolean);
@@ -108,6 +109,7 @@ guard(async () => {
     if (import_node_fs2.default.existsSync(file("ready"))) {
       import_node_fs2.default.appendFileSync(process.env.GITHUB_STATE, `agent=${agent}
 pid=${read("ready")}
+started=${started}
 `);
       console.log(`Recording. At the end of the job, the profile goes to ${places.join(" and ")}.`);
       return;
