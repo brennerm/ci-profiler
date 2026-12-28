@@ -201,7 +201,7 @@ func (c *converter) traces() {
 		}
 		key, in := fmt.Sprint("pull", n), c.stepLabel(step)
 		c.span(in, "pull "+p.Image, key, parent(up(p.Proc, p.Tag), step), p.Start, p.End, p.Failed,
-			[]attr{{"container.image.name", p.Image}, {"image.layers_downloaded", p.Layers}, {"image.layers_present", p.Cached}, {"image.layer_bytes", p.Size}})
+			[]attr{{"container.image.name", p.Image}, {"image.layers_downloaded", p.Layers}, {"image.layers_present", p.Cached}, {"image.layers_shared", p.Shared}, {"image.layer_bytes", p.Size}})
 		if p.Found > 0 {
 			got := max(p.Found, p.Downloaded)
 			c.span(in, "find layers", key+"/find layers", key, p.Start, p.Found, false, nil)

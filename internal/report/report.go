@@ -470,15 +470,20 @@ func (r *Report) pulls(p func(string, ...any)) {
 			if x.Sized < x.Layers {
 				bytes = "≥ " + bytes
 			}
+		} else if x.Layers > 0 {
+			bytes = "unknown"
 		}
 		layers := fmt.Sprintf("%d", x.Layers)
 		if x.Cached > 0 {
 			layers += fmt.Sprintf(", %d already there", x.Cached)
 		}
+		if x.Shared > 0 {
+			layers += fmt.Sprintf(", %d downloaded by another pull", x.Shared)
+		}
 		switch {
 		case x.Failed:
 			layers = "failed"
-		case x.UpToDate || x.Layers == 0 && x.End > x.Start:
+		case x.UpToDate || x.Layers == 0 && x.Shared == 0 && x.End > x.Start:
 			layers = "all already there"
 		case x.Partial:
 			layers = "at least " + layers
@@ -495,7 +500,7 @@ func (r *Report) excess() (res []string) {
 	sizes, skip := map[int]uint64{}, map[int]bool{}
 	for _, x := range rec.Pulls {
 		sizes[x.Proc] += x.Size
-		if x.Sized < x.Layers || x.Failed || x.Partial || x.Proc < 0 || strings.Contains(rec.Procs[x.Proc].Label, "compose") { // Compose also builds
+		if x.Sized < x.Layers || x.Shared > 0 || x.Failed || x.Partial || x.Proc < 0 || strings.Contains(rec.Procs[x.Proc].Label, "compose") { // Compose also builds
 			skip[x.Proc] = true
 		}
 	}
@@ -524,6 +529,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		start, end float64
 		rx, tx     uint64
 		atLeast    bool // Docker gave no size for some layers
+		note       string
 	}
 	rx := make([]uint64, len(rec.Procs)) // with everything the process started
 	tx := make([]uint64, len(rec.Procs))
@@ -549,12 +555,12 @@ func (r *Report) timeline(p func(string, ...any)) {
 			stepOf[rec.Tags[t].ID] = si
 			failed = failed || rec.Procs[rec.Tags[t].Root].Exit != 0
 		}
-		all = append(all, bar{si, "done, " + crit(failed), "Whole step", s.Start, s.End, s.Stat.RX, s.Stat.TX, false})
+		all = append(all, bar{si, "done, " + crit(failed), "Whole step", s.Start, s.End, s.Stat.RX, s.Stat.TX, false, ""})
 		for _, c := range s.Commands {
 			// Only the command itself, not its descendants.
 			for _, i := range c.procs {
 				if q := rec.Procs[i]; q.Label == c.Label && q.End-q.Start >= 1000 && (q.Parent < 0 || rec.Procs[q.Parent].Label != c.Label) {
-					bars = append(bars, bar{si, crit(q.Exit != 0 || q.OOM), c.Label, q.Start, q.End, rx[i], tx[i], false})
+					bars = append(bars, bar{si, crit(q.Exit != 0 || q.OOM), c.Label, q.Start, q.End, rx[i], tx[i], false, ""})
 				}
 			}
 		}
@@ -567,7 +573,15 @@ func (r *Report) timeline(p func(string, ...any)) {
 	}
 	for _, x := range rec.Pulls {
 		if x.End-x.Start >= 1000 { // without the registry, because long labels run over the step names
-			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers})
+			note := ""
+			switch {
+			case x.Failed || x.Size >= 1e6:
+			case x.Sized < x.Layers:
+				note = ", ↓ size unknown"
+			case x.Layers == 0 && x.Shared > 0:
+				note = ", shared download"
+			}
+			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers, note})
 		}
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })
@@ -577,7 +591,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		if k.Proc >= 0 {
 			tag = rec.Procs[k.Proc].Tag
 		}
-		all = append(all, bar{step(tag), "milestone, crit, ", "OOM killed " + k.Label, k.Time, k.Time, 0, 0, false})
+		all = append(all, bar{step(tag), "milestone, crit, ", "OOM killed " + k.Label, k.Time, k.Time, 0, 0, false, ""})
 	}
 	if len(all) == 0 {
 		return
@@ -636,7 +650,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		if x.tx >= 1e6 {
 			detail += ", ↑ " + size(float64(x.tx))
 		}
-		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail, x.tags, x.start, x.end)
+		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail+x.note, x.tags, x.start, x.end)
 	}
 	p("```")
 }

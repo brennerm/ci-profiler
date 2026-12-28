@@ -1,6 +1,10 @@
 package collect
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/brennerm/ci-profiler/internal/model"
+)
 
 func TestImageName(t *testing.T) {
 	for in, want := range map[string]string{
@@ -35,5 +39,26 @@ func TestPullMessages(t *testing.T) {
 	p.message(8, []byte("HTTP/1.1 404 Not Found\r\n"))
 	if !p.Failed {
 		t.Error("a 404 isn't a failure")
+	}
+}
+
+func TestSharedLayers(t *testing.T) {
+	at := func(start, end float64, sizes map[string]uint64) *pull {
+		return &pull{Pull: model.Pull{Start: start, End: end}, sizes: sizes}
+	}
+	failed := at(0, 9, map[string]uint64{"aa": 5})
+	failed.Failed = true
+	l := []*pull{
+		failed,
+		at(1, 5, map[string]uint64{"aa": 0, "bb": 20}),
+		at(2, 8, map[string]uint64{"aa": 10, "cc": 30}), // at the same time
+		at(6, 9, map[string]uint64{"aa": 10}),           // still waits for the same download
+		at(9, 12, map[string]uint64{"aa": 10}),          // again, after the image was deleted
+	}
+	share(l)
+	for i, want := range []model.Pull{{Layers: 1, Size: 5}, {Layers: 2, Size: 30}, {Layers: 1, Size: 30, Shared: 1}, {Shared: 1}, {Layers: 1, Size: 10}} {
+		if p := l[i]; p.Layers != want.Layers || p.Size != want.Size || p.Shared != want.Shared || p.Sized != p.Layers {
+			t.Errorf("pull %d: got %+v", i, p.Pull)
+		}
 	}
 }

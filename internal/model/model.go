@@ -123,11 +123,13 @@ type Pull struct {
 	Downloaded float64 `json:"downloaded_ms,omitempty"`
 	Layers     int     `json:"layers"` // downloaded
 	Cached     int     `json:"cached"` // layers that were already there
-	Size       uint64  `json:"size"`   // of the downloaded layers that Docker gave a size for
-	Sized      int     `json:"sized"`  // how many that were
-	UpToDate   bool    `json:"up_to_date,omitempty"`
-	Failed     bool    `json:"failed,omitempty"`
-	Partial    bool    `json:"partial,omitempty"` // some messages were too long to read
+	// Layers that an earlier pull was downloading at that moment. They only count for that one.
+	Shared   int    `json:"shared,omitempty"`
+	Size     uint64 `json:"size"`  // of the downloaded layers that Docker gave a size for
+	Sized    int    `json:"sized"` // how many that were
+	UpToDate bool   `json:"up_to_date,omitempty"`
+	Failed   bool   `json:"failed,omitempty"`
+	Partial  bool   `json:"partial,omitempty"` // some messages were too long to read
 }
 
 type Lost struct {

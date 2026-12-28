@@ -1016,6 +1016,9 @@ func (r *recorder) finish(j *job, end uint64) *model.Recording {
 		if p.End == 0 {
 			p.End = rec.Duration
 		}
+	}
+	share(j.pulls)
+	for _, p := range j.pulls {
 		rec.Pulls = append(rec.Pulls, p.Pull)
 	}
 	now := r.lost()
