@@ -27,8 +27,6 @@ CI_PROFILER_OUT=/var/lib/ci-profiler
 - Jobs that already ran when the agent started are skipped.
 - Nothing appears on GitHub itself, because the agent is not part of the workflow.
 
-Don't attach a self-hosted runner to a public repository permanently: pull requests can run code on it.
-
 ## GitLab Runner
 
 The same service recognises jobs of GitLab Runner's Docker executor, without any setting or token. Instead of steps, reports have the stages of GitLab's job log, such as `get_sources`, `step_script` and `upload_artifacts`, and one entry per service container.
