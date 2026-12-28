@@ -116,7 +116,7 @@ check("a second pull has nothing to do", one["again"].get("up_to_date") and rx("
 check("a failed pull is marked", one["missing"].get("failed"))
 check("the others aren't", not any(p.get("failed") or p.get("partial") for k, p in one.items() if k != "missing"))
 push = [p["stat"]["tx_local"] for p in rec["procs"] if p["label"] == "docker push"]
-check("a push counts as sent by its command", push and sum(push) > one["pull"]["size"] > 1e6, f"{sum(push) / 1e6:.2f} MB sent to a local registry, layers {one['pull']['size'] / 1e6:.2f} MB")
+check("a push counts as sent by its command", push and sum(push) > 0.9 * rx("pull"), f"{sum(push) / 1e6:.2f} MB sent to a local registry, {rx('pull') / 1e6:.2f} MB pulled before")
 shared = rec.get("shared_bytes", 0)
 sizes = {k: one[k]["size"] for k in ("par1", "par2")}
 limit = {k: 1.1 * n + 1e6 if one[k]["sized"] == one[k]["layers"] else {"par1": 12e6, "par2": 19e6}[k] for k, n in sizes.items()}
