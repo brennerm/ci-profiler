@@ -1,4 +1,4 @@
-# Where reports go: files, OpenTelemetry or both. The service needs at least one.
+# Where reports go: files, OpenTelemetry or both. Without any, nothing is recorded.
 # See https://github.com/brennerm/ci-profiler/blob/main/docs/outputs.md
 #CI_PROFILER_OUT=/var/lib/ci-profiler
 #OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
