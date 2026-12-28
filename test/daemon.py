@@ -130,8 +130,12 @@ for n in (1, 2):
         check(f"job {n}: its own container", cpu > 0.1 and HASH[3 - n] not in labels, f"{cpu:.1f} s")
     check(f"job {n}: nothing lost, no secret", not any(rec["lost"].values()) and SECRET not in raw)
 
-r = subprocess.run([AGENT, "daemon"], stderr=subprocess.PIPE, text=True, timeout=10)
-check("without outputs: refuses to start", r.returncode != 0 and "no output" in r.stderr, r.stderr)
+agent = subprocess.Popen([AGENT, "daemon", "-ready", f"{tmp}/ready"], stderr=subprocess.PIPE, text=True)
+time.sleep(1)
+running = agent.poll() is None and os.path.exists(f"{tmp}/ready")
+agent.terminate()
+log = agent.communicate(timeout=10)[1]
+check("without outputs: runs with a warning, doesn't record", running and agent.returncode == 0 and "no output" in log and "waiting" not in log, log)
 # Only OpenTelemetry: no files, so a job must not get lost if the daemon has to stop meanwhile.
 before = set(os.listdir(out))
 agent, cwd = start(OTEL)

@@ -1,6 +1,6 @@
 # Outputs
 
-A finished profile only goes where you configure it. Outputs don't depend on each other: use one or several, and if one fails, the others still work. Without any, the agent doesn't record.
+A finished profile only goes where you configure it. Outputs don't depend on each other: use one or several, and if one fails, the others still work. Without any, the agent doesn't record. The service and the DaemonSet then keep running, with a warning in their log.
 
 | Output | GitHub Action | GitLab service container | Service and DaemonSet |
 |---|---|---|---|

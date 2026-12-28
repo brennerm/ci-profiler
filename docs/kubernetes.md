@@ -26,10 +26,10 @@ helm upgrade --install ci-profiler oci://ghcr.io/brennerm/charts/ci-profiler --v
   --set env.CI_PROFILER_OUT=/var/lib/ci-profiler
 ```
 
-No output is on by default, and without one the agent doesn't start: its log says so. Instead of `--set`, you can use a file with your own values:
+No output is on by default. Without one, the agent only logs a warning and doesn't record. Instead of `--set`, you can use a file with your own values:
 
 ```yaml
-env: # the agent's variables, with at least one output, see outputs.md
+env: # the agent's variables, see outputs.md
   OTEL_EXPORTER_OTLP_ENDPOINT: http://collector.monitoring:4318
 nodeSelector: # runner nodes only
   example.com/pool: runners

@@ -3,7 +3,7 @@ Description=Profiles the jobs of this machine's GitHub Actions runners
 After=network-online.target
 
 [Service]
-# Where reports go. It needs at least one of these outputs:
+# Where reports go. Without one of these outputs, nothing is recorded:
 #   CI_PROFILER_OUT=/var/lib/ci-profiler                 files
 #   OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318    OpenTelemetry
 EnvironmentFile=/etc/ci-profiler/env

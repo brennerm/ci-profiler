@@ -22,9 +22,9 @@ spec:
           image: {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
           imagePullPolicy: IfNotPresent
           args: {{ concat (list "daemon" "-ready" "/run/ci-profiler.ready") .Values.extraArgs | toJson }}
-          # Where reports go. It needs at least one output: files, with
-          # CI_PROFILER_OUT=/var/lib/ci-profiler in this ConfigMap, or
-          # OpenTelemetry, with the secret below.
+          # Where reports go: files, with CI_PROFILER_OUT=/var/lib/ci-profiler in
+          # this ConfigMap, or OpenTelemetry, with the secret below. Without
+          # either, nothing is recorded.
           envFrom:
             - configMapRef: { name: {{ .Release.Name }}, optional: true }
           env:

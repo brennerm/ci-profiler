@@ -13,7 +13,7 @@ func TestOutputs(t *testing.T) {
 		endpoint string
 		want     []string // nil: an error
 	}{
-		"none":  {false, "", nil},
+		"none":  {false, "", []string{}},
 		"files": {true, "", []string{"DIR"}},
 		"otel":  {false, endpoint, []string{"backend:4318"}},
 		"both":  {true, endpoint, []string{"DIR", "backend:4318"}},

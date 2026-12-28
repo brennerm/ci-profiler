@@ -1,8 +1,8 @@
 # The same settings work for GitHub Actions, ARC and GitLab Runner. The agent
 # recognises their jobs by itself.
 
-# Variables of the agent, see docs/outputs.md. None is set by default, but the
-# agent only starts with at least one output:
+# Variables of the agent, see docs/outputs.md. None is set by default, and
+# without an output, the agent only logs a warning and doesn't record:
 #   CI_PROFILER_OUT: /var/lib/ci-profiler                files on the node, no other path is kept
 #   OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318   OpenTelemetry
 # Tokens don't belong here, but in a secret with the name of the Helm release:

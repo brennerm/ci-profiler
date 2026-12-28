@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
 
@@ -39,9 +38,6 @@ func outputs(s settings) ([]output, error) {
 	}
 	if exporter != nil {
 		res = append(res, backend{exporter})
-	}
-	if len(res) == 0 {
-		return nil, errors.New("no output is configured: set CI_PROFILER_OUT to a directory for reports, or OTEL_EXPORTER_OTLP_ENDPOINT to send them, or both")
 	}
 	return res, nil
 }
