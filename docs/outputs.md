@@ -46,11 +46,16 @@ If only the traces or only the metrics endpoint is set, only those are sent. For
 
 The agent retries for up to a minute, or 20 seconds if it has to stop. After that, the profile is lost unless another output has the report: then run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
 
-<details><summary>Screenshot: the same job as the README's timeline, in Grafana</summary>
+<details><summary>Screenshots: the same job as the README's timeline, in Grafana</summary>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="grafana-dark.png">
-  <img src="grafana-light.png" alt="Grafana dashboard with the trace of a job's steps and processes, above graphs of its CPU use and download rate">
+  <source media="(prefers-color-scheme: dark)" srcset="grafana-trace-dark.png">
+  <img src="grafana-trace-light.png" alt="Trace of a job's steps and processes in Grafana">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="grafana-metrics-dark.png">
+  <img src="grafana-metrics-light.png" alt="Grafana graphs of a job's CPU use, download rate, threads waiting for a CPU and for disk, disk reads and writes, and memory, by step">
 </picture>
 
 The dashboard is [`viz/grafana/job.json`](../viz/grafana/job.json), with Tempo and Prometheus as data sources.

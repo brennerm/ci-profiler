@@ -40,8 +40,13 @@ gantt
 Here's the same pipeline shown in a Grafana dashboard
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/grafana-dark.png">
-  <img src="docs/grafana-light.png" alt="Grafana dashboard with the trace of a job's steps and processes, above graphs of its CPU use and download rate">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/grafana-trace-dark.png">
+  <img src="docs/grafana-trace-light.png" alt="Trace of a job's steps and processes in Grafana">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/grafana-metrics-dark.png">
+  <img src="docs/grafana-metrics-light.png" alt="Grafana graphs of a job's CPU use, download rate, threads waiting for a CPU and for disk, disk reads and writes, and memory, by step">
 </picture>
 
 ## What it collects
