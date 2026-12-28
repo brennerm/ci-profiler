@@ -1,0 +1,20 @@
+# The .deb and .rpm packages, see "make packages".
+name: ci-profiler
+arch: ${ARCH}
+version: ${VERSION}
+release: 1
+section: devel
+maintainer: Max Brenner <max@shipit.dev>
+homepage: https://github.com/brennerm/ci-profiler
+description: |
+  Profiles CI jobs on self-hosted runners
+  Runs next to runners of GitHub Actions or GitLab and writes or sends one
+  report per job, without changes to workflows.
+contents:
+  - { src: "bin/agent-linux-${ARCH}", dst: /usr/bin/ci-profiler, expand: true, file_info: { mode: 0755 } }
+  - { src: selfhosted/ci-profiler.service, dst: /usr/lib/systemd/system/ci-profiler.service, file_info: { mode: 0644 } }
+  # Only for root, because tokens can be in it.
+  - { src: selfhosted/package/env, dst: /etc/ci-profiler/env, type: config|noreplace, file_info: { mode: 0600 } }
+scripts:
+  postinstall: selfhosted/package/postinstall.sh
+  preremove: selfhosted/package/preremove.sh

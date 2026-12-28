@@ -6,13 +6,13 @@ branches:
 plugins:
   - ["@semantic-release/commit-analyzer", { preset: conventionalcommits }]
   - ["@semantic-release/release-notes-generator", { preset: conventionalcommits }]
-  # Builds the agents, the image and the Helm chart, and pins them in the commit that gets the tag.
+  # Builds the agents, the packages, the image and the Helm chart, and pins the agents, the image and the chart in the commit that gets the tag.
   # npm ci must not run here, because it would delete semantic-release.
   - - "@semantic-release/exec"
     - prepareCmd: |
         set -eu
         version=${nextRelease.gitTag} image=ghcr.io/brennerm/ci-profiler
-        make build
+        make packages VERSION=${nextRelease.version}
         sum() { sha256sum "bin/agent-linux-$1" | cut -d' ' -f1; }
         jq -n --arg v "$version" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
           '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
@@ -28,7 +28,7 @@ plugins:
     - assets: [action/release.json, dist, gitlab/ci-profiler.yml, kubernetes/chart/Chart.yaml, kubernetes/ci-profiler.yaml]
       message: "chore(release): ${nextRelease.version}"
   - - "@semantic-release/github"
-    - assets: bin/agent-linux-*
+    - assets: [bin/agent-linux-*, bin/ci-profiler-linux-*]
       successComment: false
       failComment: false
       failTitle: false

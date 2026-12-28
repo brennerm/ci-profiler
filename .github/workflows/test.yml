@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends clang-19 llvm-19 libbpf-dev
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-      - run: make check build
+      - run: make check packages
       - uses: actions/upload-artifact@v7
         with: { name: agent, path: bin/ }
 
@@ -60,6 +60,18 @@ jobs:
         run: sudo python3 test/containers.py "$AGENT"
       - if: ${{ !cancelled() }}
         run: sudo python3 test/pulls.py "$AGENT"
+
+  packages:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm], package: [deb, rpm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: brennerm/ci-profiler@main
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: agent, path: bin }
+      - run: test/packages.sh ${{ matrix.package }}
 
   # Kernels that self-hosted runners and Kubernetes nodes have, each in a VM. Slow, so not for pull requests.
   kernels:

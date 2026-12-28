@@ -7,8 +7,9 @@ After=network-online.target
 #   CI_PROFILER_OUT=/var/lib/ci-profiler                 files
 #   OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318    OpenTelemetry
 EnvironmentFile=/etc/ci-profiler/env
-# For private repositories add: -token-file /etc/ci-profiler/token
-ExecStart=/usr/local/bin/ci-profiler daemon
+# For private repositories set GITHUB_TOKEN there, or add: -token-file /etc/ci-profiler/token
+# In /usr/bin from a package, in /usr/local/bin if installed by hand.
+ExecStart=ci-profiler daemon
 # The only place it can write to.
 StateDirectory=ci-profiler
 Restart=on-failure
