@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { dir, file, guard, input, outputs, read, sleep, upToDate, warn } from './common.js';
 
 /** Steps come from the API with a delay, so wait until it knows that this post step has started. */
-async function fetchJob(id, since) {
+async function fetchJob(id) {
 	const url = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/jobs/${id}`;
 	let job;
 	for (let i = 0; i < 10; i++) {
@@ -15,13 +15,12 @@ async function fetchJob(id, since) {
 		});
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		job = await res.json();
-		if (upToDate(job.steps ?? [], since)) break;
+		if (upToDate(job.steps ?? [], Number(process.env.STATE_started))) break;
 	}
 	return job;
 }
 
 guard(async () => {
-	const since = Date.now() - process.uptime() * 1000;
 	const { STATE_agent: agent, STATE_pid: pid } = process.env;
 	if (!agent || !pid) return; // it never started, and main has said why
 
@@ -33,7 +32,7 @@ guard(async () => {
 	const id = input('job-id');
 	const args = ['report', '-in', file('recording.json'), '-job-id', id, '-self', process.env.GITHUB_ACTION];
 	try {
-		const { name, steps } = await fetchJob(id, since);
+		const { name, steps } = await fetchJob(id);
 		fs.writeFileSync(file('job.json'), JSON.stringify({ name, steps }));
 		args.push('-steps', file('job.json'));
 	} catch (e) {

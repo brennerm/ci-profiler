@@ -123,6 +123,23 @@ gantt
 	}
 }
 
+func TestTimelineLabels(t *testing.T) {
+	rec := &model.Recording{CPUs: 4, SliceMS: 100, Duration: 7000,
+		Pulls: []model.Pull{{Tag: 1, Proc: -1, Image: "registry.example.com/group/app:1.2", End: 1500}}}
+	for i, name := range []string{"Run actions/upload-artifact@v7", "Check that all commits have a semantic message", "Run actions/upload-artifact@v7", "Check that all commits have a signature"} {
+		start := float64(1500 * i)
+		rec.Procs = append(rec.Procs, model.Proc{Parent: -1, Tag: i + 1, Start: start, End: start + 1500, Label: "bash (step script)"})
+		rec.Tags = append(rec.Tags, model.Tag{ID: i + 1, Action: name, EnvOK: true, Root: i, Start: start, End: start + 1500})
+	}
+	md := Build(rec, nil, "42", "").Markdown()
+	for _, want := range []string{"axisFormat %M:%S.%L\n", "    Pull app 1.2 (1.5 s) ", "section Run actions/upload-artifact@v7\n", "section Check that all commits have a…\n",
+		"section Run actions/upload-artifact@v7 (2)\n", "section Check that all commits have a… (2)\n"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+}
+
 // A step that keeps one core busy uses one core, wherever it starts and ends between two samples.
 func TestStepEdges(t *testing.T) {
 	for _, c := range []struct {

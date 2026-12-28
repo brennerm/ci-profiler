@@ -2,19 +2,27 @@ import assert from 'node:assert';
 import test from 'node:test';
 import { otlpEnv, outputs, upToDate } from './common.js';
 
-const step = (status, second) => ({ status, started_at: second && `2026-12-23T10:00:${second}Z` });
-const since = Date.parse('2026-12-23T10:00:30.400Z');
-
-test('accepts the list once the current step runs in it', () => {
-	assert(upToDate([step('completed', '10'), step('completed', '29'), step('in_progress', '30'), step('pending')], since));
+const step = (name, status, from, to) => ({
+	name,
+	status,
+	started_at: from && `2026-12-23T10:00:${from}Z`,
+	completed_at: to && `2026-12-23T10:00:${to}Z`
 });
-test('waits while an earlier step still shows as running', () => {
-	assert(!upToDate([step('completed', '10'), step('in_progress', '29'), step('pending')], since));
+const started = Date.parse('2026-12-23T10:00:11.400Z');
+const before = [step('Set up job', 'completed', '08', '10'), step('Run profiler', 'completed', '11', '12'), step('Run checkout', 'completed', '12', '29')];
+
+test("accepts the list once the profiler's post step runs in it", () => {
+	const done = [...before, step('Run true', 'completed', '30', '30'), step('Post Run checkout', 'completed', '30', '30')];
+	assert(upToDate([...done, step('Post Run profiler', 'in_progress', '30'), step('Complete job', 'pending')], started));
+});
+test('waits while an earlier step still shows as running, even one from the same second', () => {
+	assert(!upToDate([...before, step('Run true', 'in_progress', '30')], started));
+	assert(!upToDate([...before, step('Run true', 'completed', '30', '30'), step('Post Run checkout', 'in_progress', '30')], started));
 });
 test('waits while an earlier step is unfinished or none is running', () => {
-	assert(!upToDate([step('completed', '10'), step('in_progress', '29'), step('in_progress', '30')], since));
-	assert(!upToDate([step('completed', '10'), step('completed', '29'), step('pending')], since));
-	assert(!upToDate([], since));
+	assert(!upToDate([...before, step('Run true', 'in_progress', '30'), step('Post Run profiler', 'in_progress', '30')], started));
+	assert(!upToDate([...before, step('Post Run profiler', 'pending')], started));
+	assert(!upToDate([], started));
 });
 test("sends nothing without an endpoint, even if the job has one for its own programs", () => {
 	assert.strictEqual(otlpEnv({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://job' }), undefined);
