@@ -22,7 +22,13 @@ sudo apt install ./ci-profiler-linux-amd64.deb # Debian, Ubuntu
 sudo dnf install ./ci-profiler-linux-amd64.rpm # Fedora, RHEL
 ```
 
-Reports are written to `/var/lib/ci-profiler`. For another [output](outputs.md), change `/etc/ci-profiler/env`. Then start the service:
+Then choose at least one [output](outputs.md) in `/etc/ci-profiler/env`, such as files. None is on by default, and the service doesn't run without one:
+
+```sh
+CI_PROFILER_OUT=/var/lib/ci-profiler
+```
+
+Start the service:
 
 ```sh
 sudo systemctl enable --now ci-profiler

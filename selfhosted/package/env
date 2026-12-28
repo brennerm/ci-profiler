@@ -1,6 +1,6 @@
-# Where reports go: files, OpenTelemetry or both.
+# Where reports go: files, OpenTelemetry or both. The service needs at least one.
 # See https://github.com/brennerm/ci-profiler/blob/main/docs/outputs.md
-CI_PROFILER_OUT=/var/lib/ci-profiler
+#CI_PROFILER_OUT=/var/lib/ci-profiler
 #OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
 
 # For the step names of private repositories: a token that may read Actions.

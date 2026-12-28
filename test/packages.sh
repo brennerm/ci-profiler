@@ -34,6 +34,12 @@ for _ in \$(seq 100); do systemctl list-units >/dev/null 2>&1 && break; sleep .2
 $install /p.$1
 ! active || fail "it runs right after the installation"
 [ "\$(stat -c %a%U /etc/ci-profiler/env)" = 600root ] || fail "others can read the settings"
+systemctl start ci-profiler
+for _ in \$(seq 50); do journalctl -u ci-profiler | grep -q 'no output is configured' && break; sleep .2; done
+journalctl -u ci-profiler | grep -q 'no output is configured' || fail "it has an output by default"
+sed -i 's/^#CI_PROFILER_OUT/CI_PROFILER_OUT/' /etc/ci-profiler/env
+systemctl stop ci-profiler
+systemctl reset-failed ci-profiler 2>/dev/null || true
 systemctl enable --now ci-profiler
 waiting 1
 
