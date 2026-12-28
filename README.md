@@ -12,24 +12,29 @@ gantt
     dateFormat x
     axisFormat %M:%S
     section Checkout
-    Whole step (1.2 s) :done, 58, 1300
-    git clone (1.2 s) :58, 1300
+    Whole step (1.1 s) :done, 65, 1163
+    git clone (1.1 s) :69, 1163
     section Install dependencies
-    Whole step (14.1 s, 29.0 MB) :done, 1301, 15373
-    npm ci (14.1 s, 29.0 MB) :1301, 15373
+    Whole step (16.7 s, ↓ 35.7 MB) :done, 1164, 17835
+    npm ci (14.5 s, ↓ 29.0 MB) :1165, 15670
+    go mod (2.2 s, ↓ 6.7 MB) :15670, 17834
     section Start database
-    Whole step (35.0 s, 117.2 MB) :done, 15374, 50399
-    docker run (35.0 s, 117.2 MB) :15374, 50399
-    Pull postgres 17-alpine (34.7 s) :active, 15397, 50081
+    Whole step (39.3 s, ↓ 117.2 MB) :done, 17835, 57148
+    docker run (39.3 s, ↓ 117.2 MB) :17837, 57147
+    Pull postgres 17-alpine (39.0 s, ↓ ≥ 115.3 MB) :active, 17853, 56839
     section Test
-    Whole step (8.9 s, 6.7 MB) :done, 50401, 59257
-    go test (8.9 s, 6.7 MB) :50401, 59257
+    Whole step (8.5 s) :done, 57149, 65672
+    go vet (5.7 s) :57151, 62855
+    go test (2.4 s) :63312, 65672
     section Build
-    Whole step (2.5 s) :done, 59259, 61746
-    go build (2.5 s) :59259, 61746
+    Whole step (2.6 s) :done, 65672, 68228
+    go build (2.1 s) :66138, 68226
     section Build image
-    Whole step (1.9 s) :done, 61746, 63659
-    docker build (1.9 s) :61746, 63659
+    Whole step (1.7 s) :done, 68229, 69930
+    docker build (1.7 s) :68230, 69930
+    section Upload binary
+    Whole step (3.0 s, ↑ 12.6 MB) :done, 69931, 72959
+    curl (3.0 s, ↑ 12.6 MB) :69933, 72959
 ```
 
 Here's the same pipeline shown in a Grafana dashboard
