@@ -98,7 +98,11 @@ func TestTimeline(t *testing.T) {
 		OOMKills: []model.OOMKill{{Time: 4000, Label: "node", Proc: 2}, {Time: 8000, Label: "java", Proc: -1}},
 	}
 	md := Build(rec, nil, "42", "").Markdown()
-	want := `    section build
+	want := "```mermaid\n" + `%%{init: {"gantt": {"leftPadding": 127}}}%%
+gantt
+    dateFormat x
+    axisFormat %M:%S
+    section build
     Whole step (5.0 s, 5.9 MB) :done, crit, 0, 5000
     npm ci (2.0 s, 5.0 MB) :0, 2000
     Pull node 24 (1.5 s, 50.0 MB) :active, 100, 1600
