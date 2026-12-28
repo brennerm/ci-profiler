@@ -36,6 +36,6 @@ until sudo k3s kubectl get node ci-profiler-k3s >/dev/null 2>&1; do sleep 1; don
 sudo k3s kubectl wait --for=condition=Ready node/ci-profiler-k3s --timeout=120s
 R
 docker save ci-profiler:dev | ./ssh.sh 'sudo k3s ctr images import - >/dev/null'
-./helm.sh upgrade --install ci-profiler chart -n ci-profiler --create-namespace --set image.repository=ci-profiler,image.tag=dev
+./helm.sh upgrade --install ci-profiler chart -n ci-profiler --create-namespace --set image.repository=ci-profiler,image.tag=dev,env.CI_PROFILER_OUT=/var/lib/ci-profiler
 # The tag stays the same, so Kubernetes doesn't notice a new image.
 ./ssh.sh 'sudo k3s kubectl -n ci-profiler rollout restart ds/ci-profiler && sudo k3s kubectl -n ci-profiler rollout status ds/ci-profiler --timeout=180s'

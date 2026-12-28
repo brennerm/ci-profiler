@@ -72,7 +72,7 @@ HELM := docker run --rm -u $(shell id -u):$(shell id -g) -e HOME=/tmp -v $(CURDI
 chart:
 	mkdir -p bin
 	$(HELM) package kubernetes/chart -d bin
-	{ cat kubernetes/namespace.yaml; $(HELM) template ci-profiler kubernetes/chart -n ci-profiler --set env=null; } >kubernetes/ci-profiler.yaml
+	{ cat kubernetes/namespace.yaml; $(HELM) template ci-profiler kubernetes/chart -n ci-profiler; } >kubernetes/ci-profiler.yaml
 k3s: agent-image
 	VM_NAME=ci-profiler-k3s VM_PORT=2223 KUBE_PORT=6443 MEMORY=4G $(VM)/create.sh $(IMG_URL) $(IMG)
 	kubernetes/k3s.sh $(K3S)

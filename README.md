@@ -59,7 +59,7 @@ The agent runs as root, because loading eBPF requires it. Artifacts of public re
 - **Images:** names and tags of pulled images, and their number of layers and size.
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
-This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary, or with the Helm chart, files on the node.
+This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary.
 
 ## Compatibility
 

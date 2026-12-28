@@ -21,14 +21,15 @@ kubectl create namespace ci-profiler
 kubectl label namespace ci-profiler pod-security.kubernetes.io/enforce=privileged
 # Only for private repositories on GitHub: a token that may read Actions.
 kubectl -n ci-profiler create secret generic ci-profiler --from-literal=token="$(cat path/to/token)"
-helm upgrade --install ci-profiler oci://ghcr.io/brennerm/charts/ci-profiler --version <version> -n ci-profiler
+# Writes reports to the node. For OpenTelemetry instead, see outputs.md.
+helm upgrade --install ci-profiler oci://ghcr.io/brennerm/charts/ci-profiler --version <version> -n ci-profiler \
+  --set env.CI_PROFILER_OUT=/var/lib/ci-profiler
 ```
 
-By default, it writes [files](outputs.md#files) to `/var/lib/ci-profiler` on each node. Change that and more in your own values:
+No output is on by default, and without one the agent doesn't start: its log says so. Instead of `--set`, you can use a file with your own values:
 
 ```yaml
-env: # the agent's variables, see outputs.md
-  CI_PROFILER_OUT: "" # no files
+env: # the agent's variables, with at least one output, see outputs.md
   OTEL_EXPORTER_OTLP_ENDPOINT: http://collector.monitoring:4318
 nodeSelector: # runner nodes only
   example.com/pool: runners
