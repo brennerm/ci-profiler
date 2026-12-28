@@ -92,7 +92,7 @@ func TestTimeline(t *testing.T) {
 		Pulls: []model.Pull{
 			{Tag: 1, Proc: -1, Image: "node:24", Start: 100, End: 1600, Size: 5e7, Layers: 2, Sized: 2},
 			{Tag: 1, Proc: -1, Image: "redis", Start: 200, End: 1700, Size: 5e7, Layers: 2, Sized: 1},
-			{Tag: 1, Proc: -1, Image: "node:24", Start: 210, End: 1610, Cached: 1, Shared: 2},
+			{Tag: 1, Proc: -1, Image: "node:24", Start: 210, End: 1610, Cached: 1, Shared: 2, UpToDate: true},
 			{Tag: 1, Proc: -1, Image: "nats", Start: 220, End: 1720, Layers: 1},
 			{Tag: 7, Proc: -1, Image: "gone", Start: 7000, End: 8500, Failed: true},
 			{Tag: 1, Proc: -1, Image: "quick", Start: 300, End: 400},
