@@ -92,12 +92,45 @@ func (p *pull) message(at float64, b []byte) {
 			p.Downloaded = at
 		}
 	}
+	p.count()
+}
+
+func (p *pull) count() {
 	p.Layers, p.Size, p.Sized = len(p.sizes), 0, 0
 	for _, n := range p.sizes {
 		if n > 0 {
 			p.Size += n
 			p.Sized++
 		}
+	}
+}
+
+// share counts layers that Docker downloaded once for several pulls at the same
+// time only for the first of them. pulls are in the order in which they started.
+func share(pulls []*pull) {
+	type download struct {
+		by  *pull
+		end float64 // of the last pull that waited for it
+	}
+	last := map[string]*download{} // by layer
+	for _, p := range pulls {
+		if p.Failed {
+			continue
+		}
+		for id, n := range p.sizes {
+			d := last[id]
+			if d == nil || p.Start >= d.end {
+				last[id] = &download{p, p.End}
+				continue
+			}
+			d.end = max(d.end, p.End)
+			d.by.sizes[id] = max(d.by.sizes[id], n) // Docker may have told only one of them
+			delete(p.sizes, id)
+			p.Shared++
+		}
+	}
+	for _, p := range pulls {
+		p.count()
 	}
 }
 

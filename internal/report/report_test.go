@@ -92,6 +92,8 @@ func TestTimeline(t *testing.T) {
 		Pulls: []model.Pull{
 			{Tag: 1, Proc: -1, Image: "node:24", Start: 100, End: 1600, Size: 5e7, Layers: 2, Sized: 2},
 			{Tag: 1, Proc: -1, Image: "redis", Start: 200, End: 1700, Size: 5e7, Layers: 2, Sized: 1},
+			{Tag: 1, Proc: -1, Image: "node:24", Start: 210, End: 1610, Cached: 1, Shared: 2},
+			{Tag: 1, Proc: -1, Image: "nats", Start: 220, End: 1720, Layers: 1},
 			{Tag: 7, Proc: -1, Image: "gone", Start: 7000, End: 8500, Failed: true},
 			{Tag: 1, Proc: -1, Image: "quick", Start: 300, End: 400},
 		},
@@ -107,6 +109,8 @@ gantt
     npm ci (2.0 s, ↓ 5.0 MB, ↑ 1.5 MB) :0, 2000
     Pull node 24 (1.5 s, ↓ 50.0 MB) :active, 100, 1600
     Pull redis (1.5 s, ↓ ≥ 50.0 MB) :active, 200, 1700
+    Pull node 24 (1.4 s, shared download) :active, 210, 1610
+    Pull nats (1.5 s, ↓ size unknown) :active, 220, 1720
     npm ci (3.0 s, ↑ 2.0 MB) :crit, 2000, 5000
     OOM killed node (after 4.0 s) :milestone, crit, 4000, 4000
     section short
@@ -117,6 +121,11 @@ gantt
 ` + "```"
 	if !strings.Contains(md, want) {
 		t.Errorf("missing:\n%s\nin:\n%s", want, md)
+	}
+	for _, want := range []string{"| 0, 1 already there, 2 downloaded by another pull | – |", "| 1 | unknown |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q in:\n%s", want, md)
+		}
 	}
 	if out := os.Getenv("TIMELINE_OUT"); out != "" {
 		os.WriteFile(out, []byte(md), 0o644)

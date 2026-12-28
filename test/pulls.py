@@ -8,7 +8,7 @@ import json, os, signal, subprocess, sys, tempfile, time
 
 AGENT = os.path.abspath(sys.argv[1])
 HUB = "mirror.gcr.io/library/"  # Docker Hub's images, without its limit on pulls
-IMAGES = {k: HUB + v for k, v in {"pull": "python:3.13-alpine", "run": "busybox:1.36", "compose": "eclipse-mosquitto:2", "par1": "nats:2-alpine", "par2": "registry:3", "other": "nginx:1.29-alpine-slim", "multi1": "httpd:2.4-alpine", "multi2": "memcached:1.6-alpine"}.items()}
+IMAGES = {k: HUB + v for k, v in {"pull": "python:3.13-alpine", "run": "busybox:1.36", "compose": "eclipse-mosquitto:2", "par1": "nats:2-alpine", "par2": "registry:3", "other": "nginx:1.29-alpine-slim", "multi1": "httpd:2.4-alpine", "multi2": "memcached:1.6-alpine", "same": "haproxy:3.0-alpine"}.items()}
 tmp = tempfile.mkdtemp()
 out, ready = f"{tmp}/recording.json", f"{tmp}/ready"
 failed = []
@@ -64,6 +64,7 @@ try:
     if compose:
         step("compose", f"printf 'services:\\n  a:\\n    image: {IMAGES['compose']}\\n' > c.yml; docker compose -f c.yml pull")
     step("multi", f"docker pull -q {IMAGES['multi1']} & docker pull -q {IMAGES['multi2']}; wait")
+    step("same", f"docker pull -q {IMAGES['same']} & docker pull -q {IMAGES['same']}; wait")
     pair = [sh(f"docker pull -q {IMAGES[k]}", GITHUB_ACTION=k) for k in ("par1", "par2")]
     check("parallel pulls succeed", [p.wait(60) for p in pair] == [0, 0])
     registry = docker("run", "-d", "-p", "127.0.0.1::5000", IMAGES["par2"]).stdout.strip()
@@ -89,7 +90,7 @@ for p in rec.get("pulls", []):
     pulls.setdefault((step_of.get(p["tag"]), p["image"]), []).append(p)
 want = {(k if k[:5] != "multi" else "multi", v) for k, v in IMAGES.items() if k != "other" and (k != "compose" or compose)}
 want |= {("again", IMAGES["pull"]), ("missing", HUB + "no-such-image:x")}
-check("each pull is in its step, and no others", set(pulls) == want and all(len(l) == 1 for l in pulls.values()), sorted(set(pulls) ^ want, key=str))
+check("each pull is in its step, and no others", set(pulls) == want and all(len(l) == 1 + (s == "same") for (s, _), l in pulls.items()), sorted(set(pulls) ^ want, key=str))
 one = {s: l[0] for (s, _), l in pulls.items()}
 
 
@@ -108,6 +109,9 @@ def cmp(key, *ps):
 for k in ["pull", "run"] + ["compose"] * compose:
     cmp(k, one[k])
 cmp("multi", *(l[0] for (s, _), l in pulls.items() if s == "multi"))
+same = pulls["same", IMAGES["same"]]
+cmp("same", *same)
+check("a layer counts for one of two pulls at once", any(p["layers"] and not p.get("shared") for p in same) and any(p.get("shared") and not p["layers"] for p in same) and "shared download" in md, same)
 p = one["pull"]
 check("times are in order", p["start_ms"] < p["found_ms"] <= p["downloaded_ms"] <= p["end_ms"], [p[k] for k in ("start_ms", "found_ms", "downloaded_ms", "end_ms")])
 s = steps["pull"]
