@@ -15,17 +15,38 @@ flowchart LR
     api["GitHub API"] -->|"step names"| agent
 ```
 
-Download the agent for your architecture from the [releases](https://github.com/brennerm/ci-profiler/releases) to `/usr/local/bin/ci-profiler`, make it executable, and install [`selfhosted/ci-profiler.service`](../selfhosted/ci-profiler.service). Then choose at least one [output](outputs.md) in `/etc/ci-profiler/env`, such as files:
+Download the package for your distribution and architecture from the [releases](https://github.com/brennerm/ci-profiler/releases) and install it:
+
+```sh
+sudo apt install ./ci-profiler-linux-amd64.deb # Debian, Ubuntu
+sudo dnf install ./ci-profiler-linux-amd64.rpm # Fedora, RHEL
+```
+
+Then choose at least one [output](outputs.md) in `/etc/ci-profiler/env`, such as files. None is on by default, and nothing is recorded without one:
 
 ```sh
 CI_PROFILER_OUT=/var/lib/ci-profiler
 ```
 
-- For another sampling interval, add `-interval 20ms` to `ExecStart` in the service.
+Start the service:
+
+```sh
+sudo systemctl enable --now ci-profiler
+```
+
+- After changes to `/etc/ci-profiler/env`, run `sudo systemctl restart ci-profiler`.
+- To upgrade, install the newer package. It keeps your settings and restarts the service if it runs. Jobs that run at that moment are lost.
+- For another sampling interval, run `sudo systemctl edit ci-profiler` and add `[Service]`, `ExecStart=` and `ExecStart=ci-profiler daemon -interval 20ms`, each on its own line.
 - Several runners on one machine are kept apart.
-- Step names come from GitHub's API. Private repositories need `-token-file` with a token that may read Actions.
+- Step names come from GitHub's API. Private repositories need a token that may read Actions, as `GITHUB_TOKEN` in `/etc/ci-profiler/env`.
 - Jobs that already ran when the agent started are skipped.
 - Nothing appears on GitHub itself, because the agent is not part of the workflow.
+
+### Without a package
+
+Download the agent for your architecture from the releases to `/usr/local/bin/ci-profiler`, make it executable, and install [`selfhosted/ci-profiler.service`](../selfhosted/ci-profiler.service) in `/etc/systemd/system`. Then choose at least one output in `/etc/ci-profiler/env`, such as `CI_PROFILER_OUT=/var/lib/ci-profiler`.
+
+Before you switch to a package, delete both files, because they take precedence over the package's.
 
 ## GitLab Runner
 
