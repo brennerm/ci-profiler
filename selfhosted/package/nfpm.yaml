@@ -4,7 +4,7 @@ arch: ${ARCH}
 version: ${VERSION}
 release: 1
 section: devel
-maintainer: brennerm <brennerm@users.noreply.github.com>
+maintainer: Max Brenner <max@shipit.dev>
 homepage: https://github.com/brennerm/ci-profiler
 description: |
   Profiles CI jobs on self-hosted runners
