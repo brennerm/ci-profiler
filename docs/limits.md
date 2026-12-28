@@ -1,6 +1,6 @@
 # Limits
 
-- The CPU and disk use of Docker's own services, such as for unpacking images, shows as "not matched".
+- The CPU use of Docker's own services, such as for unpacking images, shows as "not matched". Their disk use only counts for the whole machine.
 - What Docker downloads or uploads is left out while it pulls or builds for several steps or jobs at once. The report says how much that was.
 - Docker's service also fetches a little for itself, such as signature data (tens of kB), which can count for a step that pulls at that moment.
 - If something outside the job pulls images through Docker's TCP port or a tool the profiler can't see, its bytes may count for a step that pulls at the same moment. The report warns if a pull's bytes don't fit the size of its layers.
