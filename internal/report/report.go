@@ -394,7 +394,7 @@ func (r *Report) Markdown() string {
 		p("- **Not matched:** %d commands of image builds, because several steps or jobs were building at the same time.", rec.SharedBuilds)
 	}
 	if rec.SharedBytes > 0 {
-		p("- **Not matched:** %s that Docker downloaded, because it was working for several steps or jobs at the same time.", size(float64(rec.SharedBytes)))
+		p("- **Not matched:** %s that Docker downloaded or uploaded, because it was working for several steps or jobs at the same time.", size(float64(rec.SharedBytes)))
 	}
 	for _, l := range r.excess() {
 		p("- **Uncertain:** %s", l)
@@ -403,7 +403,7 @@ func (r *Report) Markdown() string {
 		p("- **Incomplete:** lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
 	}
 	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
-	p("- Downloads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
+	p("- Downloads and uploads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
 	p("- Disk reads don't include what was already in memory. Writes count when a program makes them, and reach the disk later or, for deleted files, never.")
 	p("- Memory of steps and commands is what processes hold themselves, without files. Pages that forked processes share count for each of them.")
 	p("\n</details>")
@@ -521,13 +521,17 @@ func (r *Report) timeline(p func(string, ...any)) {
 		step       int
 		tags, name string
 		start, end float64
-		rx         uint64
+		rx, tx     uint64
+		atLeast    bool // Docker gave no size for some layers
 	}
-	rx := make([]uint64, len(rec.Procs))       // with everything the process started
+	rx := make([]uint64, len(rec.Procs)) // with everything the process started
+	tx := make([]uint64, len(rec.Procs))
 	for i := len(rec.Procs) - 1; i >= 0; i-- { // parents come before their children
 		rx[i] += rec.Procs[i].Stat.RX
+		tx[i] += rec.Procs[i].Stat.TX
 		if up := rec.Procs[i].Parent; up >= 0 {
 			rx[up] += rx[i]
+			tx[up] += tx[i]
 		}
 	}
 	crit := func(failed bool) string {
@@ -544,12 +548,12 @@ func (r *Report) timeline(p func(string, ...any)) {
 			stepOf[rec.Tags[t].ID] = si
 			failed = failed || rec.Procs[rec.Tags[t].Root].Exit != 0
 		}
-		all = append(all, bar{si, "done, " + crit(failed), "Whole step", s.Start, s.End, s.Stat.RX})
+		all = append(all, bar{si, "done, " + crit(failed), "Whole step", s.Start, s.End, s.Stat.RX, s.Stat.TX, false})
 		for _, c := range s.Commands {
 			// Only the command itself, not its descendants.
 			for _, i := range c.procs {
 				if q := rec.Procs[i]; q.Label == c.Label && q.End-q.Start >= 1000 && (q.Parent < 0 || rec.Procs[q.Parent].Label != c.Label) {
-					bars = append(bars, bar{si, crit(q.Exit != 0 || q.OOM), c.Label, q.Start, q.End, rx[i]})
+					bars = append(bars, bar{si, crit(q.Exit != 0 || q.OOM), c.Label, q.Start, q.End, rx[i], tx[i], false})
 				}
 			}
 		}
@@ -562,11 +566,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 	}
 	for _, x := range rec.Pulls {
 		if x.End-x.Start >= 1000 {
-			known := x.Size
-			if x.Sized < x.Layers {
-				known = 0 // the table has the lower bound
-			}
-			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + x.Image, x.Start, x.End, known})
+			bars = append(bars, bar{step(x.Tag), "active, " + crit(x.Failed), "Pull " + x.Image, x.Start, x.End, x.Size, 0, x.Sized < x.Layers})
 		}
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })
@@ -576,7 +576,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		if k.Proc >= 0 {
 			tag = rec.Procs[k.Proc].Tag
 		}
-		all = append(all, bar{step(tag), "milestone, crit, ", "OOM killed " + k.Label, k.Time, k.Time, 0})
+		all = append(all, bar{step(tag), "milestone, crit, ", "OOM killed " + k.Label, k.Time, k.Time, 0, 0, false})
 	}
 	if len(all) == 0 {
 		return
@@ -599,7 +599,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 	for _, x := range all {
 		pad = max(pad, 15+7*utf8.RuneCountInString(section(x.step)))
 	}
-	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. Sizes are downloads.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %%M:%%S", pad)
+	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded, from 1 MB.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %%M:%%S", pad)
 	last := -1
 	for _, x := range all {
 		if x.step != last {
@@ -611,7 +611,14 @@ func (r *Report) timeline(p func(string, ...any)) {
 			detail = "after " + dur(x.start)
 		}
 		if x.rx >= 1e6 {
-			detail += ", " + size(float64(x.rx))
+			detail += ", ↓ "
+			if x.atLeast {
+				detail += "≥ "
+			}
+			detail += size(float64(x.rx))
+		}
+		if x.tx >= 1e6 {
+			detail += ", ↑ " + size(float64(x.tx))
 		}
 		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail, x.tags, x.start, x.end)
 	}

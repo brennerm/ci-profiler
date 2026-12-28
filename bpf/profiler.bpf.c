@@ -841,9 +841,9 @@ int BPF_PROG(on_unix_close, struct sock *sk)
 	return 0;
 }
 
-/* Finds whom Docker's service is downloading for: certain if everything it
+/* Finds whom Docker's service is downloading or uploading for: certain if everything it
  * works on now is for one step. */
-static __always_inline __u32 download_for(struct task_struct *t, __u64 bytes, struct ckey *k)
+static __always_inline __u32 transfer_for(struct task_struct *t, __u64 bytes, struct ckey *k)
 {
 	char comm[16];
 	BPF_CORE_READ_STR_INTO(&comm, t, group_leader, comm);
@@ -892,7 +892,7 @@ static __always_inline void count_tcp(struct sock *sk, __u64 bytes, bool rx)
 	struct tinfo *ti = bpf_task_storage_get(&tasks, t, 0, 0);
 	__u32 tag = ti ? ti->tag : 0;
 	struct stat *a, *b;
-	__u32 other = !tag && rx ? download_for(t, bytes, &k) : 0;
+	__u32 other = !tag ? transfer_for(t, bytes, &k) : 0;
 	if (other) {
 		tag = other;
 		b = bpf_map_lookup_elem(&procs, &k.p);
