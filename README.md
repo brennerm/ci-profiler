@@ -222,7 +222,6 @@ The same DaemonSet recognises the pods of GitLab Runner's [Kubernetes executor](
 - Pulling images and waiting for the pod aren't in the report. It starts with the pod's containers.
 - With Docker-in-Docker, everything it runs counts for its service container, not for `step_script`.
 - Jobs with the feature flag `FF_USE_LEGACY_KUBERNETES_EXECUTION_STRATEGY`, PowerShell or Windows aren't supported.
-- Tested with GitLab Runner 19.7.
 
 ## Outputs
 
