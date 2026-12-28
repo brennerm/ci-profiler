@@ -1,5 +1,5 @@
-"""Checks that image pulls land in the step that asked for them, with what they
-downloaded, and that nothing is matched when that isn't certain.
+"""Checks that image pulls and pushes land in the step that asked for them, with what they
+transferred, and that nothing is matched when that isn't certain.
 
 Like integration.py, this process plays the runner's worker. Needs root, the
 host's PID namespace and Docker. DOCKER_HOST may name another local socket.
@@ -53,6 +53,7 @@ while not os.path.exists(ready):
         sys.exit("agent failed to start")
     time.sleep(0.05)
 compose = docker("compose", "version").returncode == 0
+registry = None
 try:
     other.stdin.write(b"\n"), other.stdin.close()
     other.wait(60)
@@ -65,9 +66,16 @@ try:
     step("multi", f"docker pull -q {IMAGES['multi1']} & docker pull -q {IMAGES['multi2']}; wait")
     pair = [sh(f"docker pull -q {IMAGES[k]}", GITHUB_ACTION=k) for k in ("par1", "par2")]
     check("parallel pulls succeed", [p.wait(60) for p in pair] == [0, 0])
+    registry = docker("run", "-d", "-p", "127.0.0.1::5000", IMAGES["par2"]).stdout.strip()
+    pushed = docker("port", registry, "5000").stdout.strip() + "/pushed"
+    docker("tag", IMAGES["pull"], pushed)
+    step("push", f"for i in 1 2 3 4 5; do docker push -q {pushed} && exit; sleep 1; done; exit 1")
 finally:
     agent.send_signal(signal.SIGTERM)
     code = agent.wait(15)
+    if registry:
+        docker("rm", "-fv", registry)
+        docker("image", "rm", pushed)
     docker("image", "rm", *IMAGES.values())
 check("agent exits cleanly", code == 0)
 rec = json.load(open(out))
@@ -107,6 +115,8 @@ check("the pull takes up most of its step", p["end_ms"] - p["start_ms"] > 0.8 * 
 check("a second pull has nothing to do", one["again"].get("up_to_date") and rx("again") < 1e5, rx("again"))
 check("a failed pull is marked", one["missing"].get("failed"))
 check("the others aren't", not any(p.get("failed") or p.get("partial") for k, p in one.items() if k != "missing"))
+push = [p["stat"]["tx_local"] for p in rec["procs"] if p["label"] == "docker push"]
+check("a push counts as sent by its command", push and sum(push) > one["pull"]["size"] > 1e6, f"{sum(push) / 1e6:.2f} MB sent to a local registry, layers {one['pull']['size'] / 1e6:.2f} MB")
 shared = rec.get("shared_bytes", 0)
 sizes = {k: one[k]["size"] for k in ("par1", "par2")}
 limit = {k: 1.1 * n + 1e6 if one[k]["sized"] == one[k]["layers"] else {"par1": 12e6, "par2": 19e6}[k] for k, n in sizes.items()}

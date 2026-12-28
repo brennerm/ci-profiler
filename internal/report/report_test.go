@@ -70,7 +70,7 @@ func TestBuild(t *testing.T) {
 		t.Errorf("attributed: %v", r.Attributed)
 	}
 	md := r.Markdown()
-	for _, want := range []string{"`npm ci`", "8.0 MB", "`dockerd`", "npm ci (2.9 s, 8.0 MB) :crit, 10, 2900",
+	for _, want := range []string{"`npm ci`", "8.0 MB", "`dockerd`", "npm ci (2.9 s, ↓ 8.0 MB) :crit, 10, 2900",
 		"400.0 MB |", "300.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
@@ -82,12 +82,12 @@ func TestTimeline(t *testing.T) {
 	rec := &model.Recording{CPUs: 4, SliceMS: 100, Duration: 9000,
 		Procs: []model.Proc{
 			{Parent: -1, Tag: 1, End: 5000, Label: "bash (step script)", Exit: 1},
-			{Parent: 0, Tag: 1, End: 2000, Label: "npm ci", Stat: model.Stat{RX: 2e6}},
-			{Parent: 1, Tag: 1, End: 1000, Label: "node", Stat: model.Stat{RX: 3e6}},
-			{Parent: 0, Tag: 1, Start: 2000, End: 5000, Label: "npm ci", Exit: 1, Stat: model.Stat{RX: 9e5}},
+			{Parent: 0, Tag: 1, End: 2000, Label: "npm ci", Stat: model.Stat{RX: 2e6, TX: 9e5}},
+			{Parent: 1, Tag: 1, End: 1000, Label: "node", Stat: model.Stat{RX: 3e6, TX: 6e5}},
+			{Parent: 0, Tag: 1, Start: 2000, End: 5000, Label: "npm ci", Exit: 1, Stat: model.Stat{RX: 9e5, TX: 2e6}},
 			{Parent: -1, Tag: 2, Start: 6000, End: 6500, Label: "true"},
 		},
-		Tags: []model.Tag{{ID: 1, Action: "build", EnvOK: true, Root: 0, End: 5000, Stat: model.Stat{RX: 59e5}},
+		Tags: []model.Tag{{ID: 1, Action: "build", EnvOK: true, Root: 0, End: 5000, Stat: model.Stat{RX: 59e5, TX: 35e5}},
 			{ID: 2, Action: "short", EnvOK: true, Root: 4, Start: 6000, End: 6500}},
 		Pulls: []model.Pull{
 			{Tag: 1, Proc: -1, Image: "node:24", Start: 100, End: 1600, Size: 5e7, Layers: 2, Sized: 2},
@@ -103,11 +103,11 @@ gantt
     dateFormat x
     axisFormat %M:%S
     section build
-    Whole step (5.0 s, 5.9 MB) :done, crit, 0, 5000
-    npm ci (2.0 s, 5.0 MB) :0, 2000
-    Pull node 24 (1.5 s, 50.0 MB) :active, 100, 1600
-    Pull redis (1.5 s) :active, 200, 1700
-    npm ci (3.0 s) :crit, 2000, 5000
+    Whole step (5.0 s, ↓ 5.9 MB, ↑ 3.5 MB) :done, crit, 0, 5000
+    npm ci (2.0 s, ↓ 5.0 MB, ↑ 1.5 MB) :0, 2000
+    Pull node 24 (1.5 s, ↓ 50.0 MB) :active, 100, 1600
+    Pull redis (1.5 s, ↓ ≥ 50.0 MB) :active, 200, 1700
+    npm ci (3.0 s, ↑ 2.0 MB) :crit, 2000, 5000
     OOM killed node (after 4.0 s) :milestone, crit, 4000, 4000
     section short
     Whole step (500 ms) :done, 6000, 6500

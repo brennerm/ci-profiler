@@ -157,7 +157,7 @@ type Recording struct {
 	Untagged    Stat    `json:"untagged"`
 	// Commands of image builds left out because steps built at the same time.
 	SharedBuilds uint64 `json:"shared_builds,omitempty"`
-	// Bytes Docker downloaded while it worked for several steps.
+	// Bytes Docker downloaded or uploaded while it worked for several steps.
 	SharedBytes uint64    `json:"shared_bytes,omitempty"`
 	Lost        Lost      `json:"lost"`
 	Memory      Memory    `json:"memory"`

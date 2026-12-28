@@ -27,7 +27,7 @@ steps:
 
 Take the version from the [releases](https://github.com/brennerm/ci-profiler/releases), such as `v1.0.0-beta.1`. To use an agent you built yourself, pass its path as `agent-path`.
 
-The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline of steps, commands and image pulls with their download sizes and failures. With `artifact: true`, the full data is also uploaded as the artifact `ci-profile-<job id>`. There are [other outputs](outputs.md) too. If the profiler fails, it prints a warning and your job carries on.
+The job summary then shows time and peak memory per step, the longest commands, downloads by command and host, and a timeline of steps, commands and image pulls with their download and upload sizes and failures. With `artifact: true`, the full data is also uploaded as the artifact `ci-profile-<job id>`. There are [other outputs](outputs.md) too. If the profiler fails, it prints a warning and your job carries on.
 
 Values are sampled every 100 ms. Totals don't depend on that, but for finer graphs of short steps you can set `sample-interval` between `10ms` and `10s`:
 
