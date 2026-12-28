@@ -4,6 +4,33 @@ Shows which commands use the time, CPU, memory, disk and network of each step in
 
 **Status: beta.**
 
+For example, this is the timeline that it generated for a job:
+
+```mermaid
+gantt
+    dateFormat x
+    axisFormat %M:%S
+    section Checkout
+    Whole step (1.2 s) :done, 58, 1300
+    git clone (1.2 s) :58, 1300
+    section Install dependencies
+    Whole step (14.1 s, 29.0 MB) :done, 1301, 15373
+    npm ci (14.1 s, 29.0 MB) :1301, 15373
+    section Start database
+    Whole step (35.0 s, 117.2 MB) :done, 15374, 50399
+    docker run (35.0 s, 117.2 MB) :15374, 50399
+    Pull postgres 17-alpine (34.7 s) :active, 15397, 50081
+    section Test
+    Whole step (8.9 s, 6.7 MB) :done, 50401, 59257
+    go test (8.9 s, 6.7 MB) :50401, 59257
+    section Build
+    Whole step (2.5 s) :done, 59259, 61746
+    go build (2.5 s) :59259, 61746
+    section Build image
+    Whole step (1.9 s) :done, 61746, 63659
+    docker build (1.9 s) :61746, 63659
+```
+
 ## Compatibility
 
 | | Managed runner | Self-hosted runner | Kubernetes runner |
@@ -231,6 +258,17 @@ If only the traces or only the metrics endpoint is set, only those are sent. For
 - **Kubernetes:** add `otlp-endpoint` and `otlp-headers` to the secret `ci-profiler`, next to the optional `token`. Then restart the DaemonSet as above.
 
 The agent retries for up to a minute, or 20 seconds if it has to stop. After that, the profile is lost unless another output has the report: then run `agent export -in report.json` with these variables. Trace IDs and timestamps stay the same.
+
+<details><summary>Screenshot: the same job as the timeline at the top, in Grafana</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/grafana-dark.png">
+  <img src="docs/grafana-light.png" alt="Grafana dashboard with the trace of a job's steps and processes, above graphs of its CPU use and download rate">
+</picture>
+
+The dashboard is [`viz/grafana/job.json`](viz/grafana/job.json), with Tempo and Prometheus as data sources.
+
+</details>
 
 - Only protobuf over HTTP is supported, usually on port 4318. For a backend that only takes gRPC, put a Collector in between.
 - Jobs are sent when they end, so timestamps are as old as the job is long. Prometheus needs `out_of_order_time_window` for that, as in [`viz/prometheus.yml`](viz/prometheus.yml).
