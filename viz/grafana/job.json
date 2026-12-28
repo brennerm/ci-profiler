@@ -397,8 +397,8 @@
           "unit": "none",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
@@ -449,8 +449,8 @@
           "unit": "Bps",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
@@ -501,8 +501,8 @@
           "unit": "none",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
@@ -553,8 +553,8 @@
           "unit": "none",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
@@ -605,8 +605,8 @@
           "unit": "decbytes",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
@@ -696,8 +696,8 @@
           "unit": "Bps",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
@@ -787,8 +787,8 @@
           "unit": "Bps",
           "min": 0,
           "custom": {
-            "fillOpacity": 35,
-            "lineWidth": 1,
+            "fillOpacity": 70,
+            "lineWidth": 0,
             "showPoints": "auto",
             "stacking": {
               "mode": "normal"
