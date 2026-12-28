@@ -30,7 +30,7 @@ func daemon(args []string) error {
 	keepMB := fs.Uint("keep-mb", 5000, "delete the oldest reports there once all together are larger than this, 0: never ($CI_PROFILER_KEEP_MB)")
 	api := fs.String("api", "https://api.github.com", "GitHub API to read step names from")
 	tokenFile := fs.String("token-file", "", "file with a token that may read Actions, needed for private repositories (default: $GITHUB_TOKEN)")
-	ready := fs.String("ready", "", "file that gets this process's PID once it can see jobs")
+	ready := fs.String("ready", "", "file that gets this process's PID once it can see jobs, or right away without any output")
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
 	for name, env := range map[string]string{"out": "CI_PROFILER_OUT", "keep-days": "CI_PROFILER_KEEP_DAYS", "keep-mb": "CI_PROFILER_KEEP_MB"} {
 		if v := os.Getenv(env); v != "" {
@@ -57,17 +57,28 @@ func daemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Println("reports go to", outs)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-
-	var wg sync.WaitGroup
-	err = collect.Daemon(ctx, *interval, func() error {
-		log.Println("waiting for jobs")
+	isReady := func() error {
 		if *ready == "" {
 			return nil
 		}
 		return writeFile(*ready, []byte(strconv.Itoa(os.Getpid())))
+	}
+	if len(outs) == 0 {
+		log.Println("warning: no output is configured, so jobs aren't recorded. Set CI_PROFILER_OUT to a directory for reports, or OTEL_EXPORTER_OTLP_ENDPOINT to send them, or both")
+		if err := isReady(); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return nil
+	}
+	log.Println("reports go to", outs)
+
+	var wg sync.WaitGroup
+	err = collect.Daemon(ctx, *interval, func() error {
+		log.Println("waiting for jobs")
+		return isReady()
 	}, func(rec *model.Recording) {
 		wg.Go(func() {
 			rep := build(ctx, client, rec)

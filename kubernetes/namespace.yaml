@@ -1,0 +1,7 @@
+# One agent per node. It records the jobs of all runner pods there.
+# "make chart" generates kubernetes/ci-profiler.yaml from this and the Helm chart.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ci-profiler
+  labels: { pod-security.kubernetes.io/enforce: privileged }

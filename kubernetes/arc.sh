@@ -7,11 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=0.15.1 CHARTS=oci://ghcr.io/actions/actions-runner-controller-charts
-umask 077
-config=$(mktemp)
-trap 'rm -f "$config"' EXIT
-./ssh.sh 'sudo cat /etc/rancher/k3s/k3s.yaml' >"$config"
-helm() { docker run --rm --network host -u "$(id -u)" -e HOME=/tmp -e KUBECONFIG=/config -v "$config:/config:ro" alpine/helm:3 "$@"; }
+helm() { ./helm.sh "$@"; }
 kubectl() { ./ssh.sh "sudo k3s kubectl $*"; }
 
 if [ "$1" = --remove ]; then

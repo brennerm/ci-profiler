@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: {{ .Release.Name }}, namespace: {{ .Release.Namespace }} }
+spec:
+  selector: { matchLabels: { app: {{ .Release.Name }} } }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }} }
+      {{- with .Values.env }}
+      # Restarts the agents when the ConfigMap changes.
+      annotations: { checksum/env: {{ toJson . | sha256sum | quote }} }
+      {{- end }}
+    spec:
+      # eBPF reports the node's process IDs, so the agent has to see the same ones.
+      hostPID: true
+      # Jobs are recognised by their processes, without asking Kubernetes.
+      automountServiceAccountToken: false
+      tolerations: {{ toJson .Values.tolerations }}
+      nodeSelector: {{ toJson .Values.nodeSelector }}
+      containers:
+        - name: agent
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: IfNotPresent
+          args: {{ concat (list "daemon" "-ready" "/run/ci-profiler.ready") .Values.extraArgs | toJson }}
+          # Where reports go: files, with CI_PROFILER_OUT=/var/lib/ci-profiler in
+          # this ConfigMap, or OpenTelemetry, with the secret below. Without
+          # either, nothing is recorded.
+          envFrom:
+            - configMapRef: { name: {{ .Release.Name }}, optional: true }
+          env:
+            # Only for private repositories: a token that may read Actions.
+            - name: GITHUB_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Release.Name }}, key: token, optional: true } }
+            # Only to send reports to OpenTelemetry.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom: { secretKeyRef: { name: {{ .Release.Name }}, key: otlp-endpoint, optional: true } }
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom: { secretKeyRef: { name: {{ .Release.Name }}, key: otlp-headers, optional: true } }
+          # Loading eBPF, and reading other containers' processes.
+          securityContext: { privileged: true }
+          readinessProbe:
+            exec: { command: [test, -f, /run/ci-profiler.ready] }
+            periodSeconds: 2
+          resources: {{ toJson .Values.resources }}
+          volumeMounts:
+            - { name: reports, mountPath: /var/lib/ci-profiler }
+            # All of the node's cgroups, to see every pod's DNS answers.
+            - { name: cgroup, mountPath: /sys/fs/cgroup, readOnly: true }
+      volumes:
+        - name: reports
+          hostPath: { path: /var/lib/ci-profiler, type: DirectoryOrCreate }
+        - name: cgroup
+          hostPath: { path: /sys/fs/cgroup }

@@ -5,7 +5,7 @@ reports. The arguments are a command that works like kubectl.
 It runs commands through the agent's pod, so nothing has to be reachable from here.
 GitHub's API is played by a pod, which the agent uses while the test runs.
 """
-import json, pathlib, re, shlex, subprocess, sys, time
+import json, pathlib, shlex, subprocess, sys, time
 import fakegitlab
 
 KUBECTL, ROOT = sys.argv[1:], pathlib.Path(__file__).resolve().parents[1]
@@ -147,6 +147,7 @@ def rollout():
 
 
 kubectl("delete", "namespace", NS, "--ignore-not-found")
+ARGS = json.loads(kubectl("-n", "ci-profiler", "get", "ds/ci-profiler", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]["args"]
 try:
     apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NS}},
           {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "api", "namespace": NS}, "spec": {"selector": {"app": "api"}, "ports": [{"port": 80}]}},
@@ -190,7 +191,7 @@ try:
         gitlab()
 finally:
     kubectl("delete", "namespace", NS, "--ignore-not-found", fail=False)
-    # Back to GitHub's real API, still with the local image.
-    kubectl("apply", "-f", "-", stdin=re.sub("image: .*", "image: ci-profiler:dev", (ROOT / "kubernetes/ci-profiler.yaml").read_text()))
+    # Back to GitHub's real API.
+    kubectl("-n", "ci-profiler", "patch", "ds/ci-profiler", "-p", json.dumps({"spec": {"template": {"spec": {"containers": [{"name": "agent", "args": ARGS}]}}}}))
     rollout()
 sys.exit(f"{len(failed)} failed" if failed else 0)

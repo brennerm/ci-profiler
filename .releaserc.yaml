@@ -6,7 +6,7 @@ branches:
 plugins:
   - ["@semantic-release/commit-analyzer", { preset: conventionalcommits }]
   - ["@semantic-release/release-notes-generator", { preset: conventionalcommits }]
-  # Builds the agents, the packages and the image, and pins the agents and the image in the commit that gets the tag.
+  # Builds the agents, the packages, the image and the Helm chart, and pins the agents, the image and the chart in the commit that gets the tag.
   # npm ci must not run here, because it would delete semantic-release.
   - - "@semantic-release/exec"
     - prepareCmd: |
@@ -18,9 +18,14 @@ plugins:
           '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
         npm run build
         docker buildx build --platform linux/amd64,linux/arm64 -t "$image:$version" -f kubernetes/Dockerfile --push bin
-        sed -i "s|$image:.*|$image:$version|" gitlab/ci-profiler.yml kubernetes/ci-profiler.yaml
+        sed -i "s|$image:.*|$image:$version|" gitlab/ci-profiler.yml
+        sed -i "s|^version: .*|version: ${nextRelease.version}|; s|^appVersion: .*|appVersion: $version|" kubernetes/chart/Chart.yaml
+        make chart
+        # With the login to ghcr.io from release.yml.
+        docker run --rm -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" -v "$PWD/bin:/apps:ro" alpine/helm:3 \
+          push "ci-profiler-${nextRelease.version}.tgz" oci://ghcr.io/brennerm/charts
   - - "@semantic-release/git"
-    - assets: [action/release.json, dist, gitlab/ci-profiler.yml, kubernetes/ci-profiler.yaml]
+    - assets: [action/release.json, dist, gitlab/ci-profiler.yml, kubernetes/chart/Chart.yaml, kubernetes/ci-profiler.yaml]
       message: "chore(release): ${nextRelease.version}"
   - - "@semantic-release/github"
     - assets: [bin/agent-linux-*, bin/ci-profiler-linux-*]

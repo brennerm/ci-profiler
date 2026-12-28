@@ -1,0 +1,27 @@
+# The same settings work for GitHub Actions, ARC and GitLab Runner. The agent
+# recognises their jobs by itself.
+
+# Variables of the agent, see docs/outputs.md. None is set by default, and
+# without an output, the agent only logs a warning and doesn't record:
+#   CI_PROFILER_OUT: /var/lib/ci-profiler                files on the node, no other path is kept
+#   OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318   OpenTelemetry
+# Tokens don't belong here, but in a secret with the name of the Helm release:
+#   token          may read Actions, only for private repositories on GitHub
+#   otlp-headers   such as Authorization=Bearer%20TOKEN
+#   otlp-endpoint  if the endpoint is secret too
+env: {}
+
+# More flags for "ci-profiler daemon", such as [-interval, 20ms].
+extraArgs: []
+
+image:
+  repository: ghcr.io/brennerm/ci-profiler
+  tag: "" # default: the chart's appVersion
+
+resources: { requests: { cpu: 50m, memory: 64Mi } }
+
+# Add a label of your runner nodes to run it only there.
+nodeSelector: { kubernetes.io/os: linux }
+
+# Runners often have nodes of their own, with taints.
+tolerations: [{ operator: Exists }]
