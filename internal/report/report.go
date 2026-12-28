@@ -483,7 +483,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 		switch {
 		case x.Failed:
 			layers = "failed"
-		case x.UpToDate || x.Layers == 0 && x.Shared == 0 && x.End > x.Start:
+		case x.Shared == 0 && (x.UpToDate || x.Layers == 0 && x.End > x.Start): // Docker also says so after another pull got it
 			layers = "all already there"
 		case x.Partial:
 			layers = "at least " + layers

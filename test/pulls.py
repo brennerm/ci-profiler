@@ -111,7 +111,7 @@ for k in ["pull", "run"] + ["compose"] * compose:
 cmp("multi", *(l[0] for (s, _), l in pulls.items() if s == "multi"))
 same = pulls["same", IMAGES["same"]]
 cmp("same", *same)
-check("a layer counts for one of two pulls at once", any(p["layers"] and not p.get("shared") for p in same) and any(p.get("shared") and not p["layers"] for p in same) and "shared download" in md, same)
+check("a layer counts for one of two pulls at once", any(p["layers"] and not p.get("shared") for p in same) and any(p.get("shared") and not p["layers"] for p in same) and "downloaded by another pull" in md, same)
 p = one["pull"]
 check("times are in order", p["start_ms"] < p["found_ms"] <= p["downloaded_ms"] <= p["end_ms"], [p[k] for k in ("start_ms", "found_ms", "downloaded_ms", "end_ms")])
 s = steps["pull"]
