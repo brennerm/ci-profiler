@@ -7,6 +7,7 @@ Shows which commands use the time, CPU, memory, disk and network of each step in
 For example, this is the timeline that it generated for a job:
 
 ```mermaid
+%%{init: {"gantt": {"leftPadding": 155}}}%%
 gantt
     dateFormat x
     axisFormat %M:%S

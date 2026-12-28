@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/brennerm/ci-profiler/internal/model"
 	"github.com/brennerm/ci-profiler/internal/steps"
@@ -587,15 +588,22 @@ func (r *Report) timeline(p func(string, ...any)) {
 		return all[i].start < all[j].start
 	})
 	clean := strings.NewReplacer(":", " ", ";", " ", "#", " ", ",", " ", "`", "", "\n", " ").Replace
-	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. Sizes are downloads.\n\n```mermaid\ngantt\n    dateFormat x\n    axisFormat %%M:%%S")
+	section := func(step int) string {
+		name := []rune("Outside of steps")
+		if step < len(r.Steps) {
+			name = []rune(clean(r.Steps[step].Name))
+		}
+		return string(name[:min(30, len(name))])
+	}
+	pad := 75 // Mermaid's default, in pixels. Longer names would run into the bars.
+	for _, x := range all {
+		pad = max(pad, 15+7*utf8.RuneCountInString(section(x.step)))
+	}
+	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. Sizes are downloads.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %%M:%%S", pad)
 	last := -1
 	for _, x := range all {
 		if x.step != last {
-			name := []rune("Outside of steps")
-			if x.step < len(r.Steps) {
-				name = []rune(clean(r.Steps[x.step].Name))
-			}
-			p("    section %s", string(name[:min(30, len(name))]))
+			p("    section %s", section(x.step))
 			last = x.step
 		}
 		detail := dur(x.end - x.start)
