@@ -1,4 +1,5 @@
-# Betas are made on main, stable releases on stable. See "Development" in the README.
+# Betas are made on main, stable releases on stable.
+# Fast-forward stable to main before a stable release, and main to stable after it.
 branches:
   - stable
   - { name: main, prerelease: beta, channel: beta }

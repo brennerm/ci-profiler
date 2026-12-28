@@ -1,21 +1,15 @@
 # CI profiler
 
-A GitHub Action that shows which commands use the time, CPU, memory, disk and network of each step in a job. It records processes with eBPF, so nothing in your steps has to change.
+Shows which commands use the time, CPU, memory, disk and network of each step in a CI job, on GitHub Actions and GitLab CI. It records processes with eBPF, so nothing in your steps has to change.
 
-**Status: proof of concept.** There is no release yet.
+**Status: beta.**
 
-## Deployment
+## Compatibility
 
-The same agent can be deployed in four ways:
-
-| | Runs on | Records | Workflow changes | Report goes to |
-|---|---|---|---|---|
-| [GitHub Action](#github-action) | GitHub-hosted Linux VMs | the job it is added to | one step per job | job summary, artifact, OpenTelemetry |
-| [GitLab service container](#gitlabcom) | GitLab.com's Linux runners | the job it is added to | one line per job, or a few | artifact |
-| [systemd service](#self-hosted-runners) | your own Linux machines | all jobs of all runners on the machine, also [GitLab's](#gitlab-runner) | none | files on the machine, OpenTelemetry |
-| [Kubernetes DaemonSet](#kubernetes) | nodes with runner pods, also [GitLab Runner's](#gitlab-runner-in-kubernetes) | all jobs of all runner pods on the node | none | files on the node, OpenTelemetry |
-
-You choose which of these [outputs](#outputs) to use.
+| | Managed runner | Self-hosted runner | Kubernetes runner |
+|---|---|---|---|
+| **GitHub Actions** | ✅ [Action](#github-action) | ✅ [systemd service](#self-hosted-runners) | ✅ [DaemonSet](#kubernetes) |
+| **GitLab CI** | ✅ [Service container](#gitlabcom) | ✅ [systemd service](#gitlab-runner) (Docker executor) | ✅ [DaemonSet](#gitlab-runner-in-kubernetes) |
 
 All of them need root (a privileged container on Kubernetes), because the agent loads eBPF programs into the kernel.
 
@@ -132,15 +126,6 @@ CI_PROFILER_OUT=/var/lib/ci-profiler
 - Jobs that already ran when the agent started are skipped.
 - Nothing appears on GitHub itself, because the agent is not part of the workflow.
 
-`selfhosted/vm` has a throwaway VM with a runner for testing. Jobs in it reach the internet, but not your machine or local network. It needs Docker and `/dev/kvm`:
-
-```sh
-make vm                       # boots it
-make vm-runner REPO=you/repo  # installs the agent and registers a runner
-make vm-watch                 # loads each finished job into Grafana (make viz)
-make vm-remove REPO=you/repo  # takes the runner off GitHub and deletes the VM
-```
-
 Don't attach a self-hosted runner to a public repository permanently: pull requests can run code on it.
 
 ### GitLab Runner
@@ -198,26 +183,6 @@ The same DaemonSet recognises the pods of GitLab Runner's [Kubernetes executor](
 - With Docker-in-Docker, everything it runs counts for its service container, not for `step_script`.
 - Jobs with the feature flag `FF_USE_LEGACY_KUBERNETES_EXECUTION_STRATEGY`, PowerShell or Windows aren't supported.
 - Tested with GitLab Runner 19.7.
-
-### Try it
-
-To try it on k3s in a throwaway VM, which needs Docker and `/dev/kvm`:
-
-```sh
-make k3s         # boots the VM, installs k3s and deploys the agent
-make k3s-test    # the same, then profiles test jobs in pods, also with a real GitLab Runner
-kubernetes/ssh.sh sudo k3s kubectl get pods -A
-make k3s-remove  # deletes the VM
-```
-
-To test with real GitHub jobs, install ARC in that VM. The cluster then holds the token of your `gh` command, so remove ARC when you are done:
-
-```sh
-kubernetes/arc.sh you/repo   # runners for "runs-on: ci-profiler-arc"
-# For the workflow on this repository's arc-test branch, once it has run:
-python3 test/arc.py you/repo RUN_ID kubernetes/ssh.sh sudo k3s kubectl
-kubernetes/arc.sh --remove   # takes them off GitHub, and deletes ARC and the token
-```
 
 ## Outputs
 
@@ -297,48 +262,3 @@ The agent runs as root, because loading eBPF requires it. Artifacts of public re
 - **Network:** host names, ports and byte counts. No URLs or contents.
 
 This data only goes to the [outputs](#outputs) you turn on. By default, that is only the job's own summary.
-
-## Viewing profiles in Grafana
-
-This starts Grafana, Tempo and Prometheus in Docker, and loads reports you downloaded, with the agent from `make build`. The jobs need `artifact: true`. Each job becomes a trace of its steps and processes, with graphs of CPU, memory, disk, downloads and waiting.
-
-```sh
-make build                      # once
-make viz
-gh run download <run id> -p 'ci-profile-*' -D reports
-make viz-load REPORTS=reports   # prints a link per job
-make viz-stop                   # keeps the data
-```
-
-The [overview](http://localhost:3000/d/ci-overview) adds up all projects by workflow, job and step. [Single workflow](http://localhost:3000/d/ci-workflow) shows its runs over time, the jobs of one run next to each other, and which steps took longer than in earlier runs. [Single job](http://localhost:3000/d/ci-job) shows one in detail.
-
-Everything listens on localhost only. To open Grafana to your local network, without a login, put `GRAFANA_BIND=0.0.0.0` in `viz/.env` and run `make viz` again. Reports must be less than 30 days old, and processes shorter than 5 ms are left out of the traces.
-
-## Development
-
-Builds use your machine's Go, clang, LLVM, libbpf headers (`libbpf-dev`) and Node. `Dockerfile.dev` shows what to install. To build in a container instead, add `DOCKER=1`, for example `make build DOCKER=1`. The tests need Docker and a kernel with `/sys/kernel/btf/vmlinux`.
-
-```sh
-make image      # container for the tests and DOCKER=1, once
-make build      # the agent, into bin/
-make test       # unit tests, then known workloads on your real kernel
-make overhead   # workloads with and without the agent
-make action     # bundles action/ into dist/, which is committed
-```
-
-`make test` and `make overhead` start a privileged container and load eBPF programs into your running kernel. They are removed when the agent exits.
-
-The kernel code is in `bpf/`. The rest of the agent is Go: `internal/collect` records, `internal/detect` names commands, `internal/steps` matches processes to steps, `internal/report` writes the output, and `internal/otlp` sends it to OpenTelemetry.
-
-### Commits and releases
-
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), and CI checks them: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore` or `revert`, with an optional scope, such as `fix(viz): …`. A `!` before the colon marks a breaking change.
-
-[semantic-release](https://semantic-release.gitbook.io) derives the version and the release notes from them: `feat` raises the minor version, `fix` and `perf` the patch version, and a breaking change the major version. The Release workflow builds the agents and the container image for x86-64 and ARM64, publishes both, and tags a commit that pins them.
-
-- **Beta:** run the workflow on `main`.
-- **Stable:** fast-forward `stable` to `main` and run the workflow on `stable`. Then fast-forward `main` to `stable`, so that the next beta counts from there.
-
-```sh
-gh workflow run release.yml --ref main
-```
