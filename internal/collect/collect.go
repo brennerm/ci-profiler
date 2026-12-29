@@ -251,9 +251,9 @@ func (r *recorder) run(ctx context.Context, ready func() error) (uint64, error) 
 		r.finishGitLab(mono())
 		r.mu.Unlock()
 	}
-	end := mono()
-	// Detach first, so nothing new arrives while the queue drains.
+	// Detach first, so nothing comes after the end or arrives while the queue drains.
 	r.detach()
+	end := mono()
 	for i := 0; i < 100 && rd.AvailableBytes() > 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
