@@ -55,7 +55,11 @@ jobs:
       - if: ${{ !cancelled() }}
         run: sudo python3 test/daemon.py "$AGENT"
       - if: ${{ !cancelled() }}
-        run: sudo python3 test/gitlab.py "$AGENT"
+        run: sudo python3 test/github.py "$AGENT"
+      - if: ${{ !cancelled() }}
+        run: |
+          versions=$(python3 test/gitlab_versions.py)
+          for v in $versions; do sudo python3 test/gitlab.py "$AGENT" "$v"; done
       - if: ${{ !cancelled() }}
         run: sudo python3 test/containers.py "$AGENT"
       - if: ${{ !cancelled() }}

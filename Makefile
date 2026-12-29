@@ -32,7 +32,8 @@ action:
 test: check packages
 	$(ROOT) 'python3 test/integration.py bin/agent-linux-amd64'
 	$(ROOT) 'python3 test/daemon.py bin/agent-linux-amd64'
-	$(ROOT) 'python3 test/gitlab.py bin/agent-linux-amd64'
+	$(ROOT) 'python3 test/github.py bin/agent-linux-amd64'
+	$(ROOT) 'versions=$$(python3 test/gitlab_versions.py); for v in $$versions; do python3 test/gitlab.py bin/agent-linux-amd64 $$v; done'
 	$(ROOT) 'python3 test/containers.py bin/agent-linux-amd64'
 	$(ROOT) 'python3 test/pulls.py bin/agent-linux-amd64'
 	test/packages.sh deb

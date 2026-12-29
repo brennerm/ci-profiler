@@ -57,7 +57,7 @@ tar c -C "$(dirname "$AGENT")" "$(basename "$AGENT")" --transform 's,.*,agent,' 
 tar c test kubernetes/Dockerfile gitlab | $VM/ssh.sh 'tar x -C t'
 
 failed=
-for t in integration daemon gitlab containers pulls; do
+for t in integration daemon github gitlab containers pulls; do
 	echo "::group::$t on $1"
 	# Newer distros keep /tmp in memory, but the tests need a disk.
 	timeout 400 $VM/ssh.sh "cd t && sudo env TMPDIR=/var/tmp python3 test/$t.py agent" 2>&1 || failed+=" $t"
