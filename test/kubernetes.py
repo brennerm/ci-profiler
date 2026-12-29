@@ -76,14 +76,15 @@ def pod(name, script=None, command=None, env={}, **spec):
 
 
 def runner(n):
-    """A pod whose listener starts a process called Runner.Worker, whose children are steps."""
+    """A pod whose listener starts a process called Runner.Worker, whose children are steps.
+    A new cluster's DNS may take a moment, so it tries until the API answers."""
     steps = f"""
         GITHUB_ACTION=__run bash /tmp/burn.sh job{n} 2
         GITHUB_ACTION=__run_2 bash -c "{GET} http://api.{NS}.svc/{n}000000 && python3 -c 'b = bytes([1]) * ({n} * 100 << 20); import time; time.sleep(1)' && dd if=/dev/zero of=/tmp/w bs=1M count={n * 50} status=none; true"
         true"""
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SERVER_URL": "https://github.com",
            "GITHUB_WORKFLOW": "CI", "GITHUB_REF_NAME": "main", "RUNNER_NAME": f"runner-{n}", "TOKEN": SECRET, "BURN": BURN, "STEPS": steps}
-    return pod(f"runner-{n}", f'printf %s "$BURN" >/tmp/burn.sh; cp /bin/bash /tmp/Runner.Worker; {GET} http://api.{NS}.svc/started/{n}; /tmp/Runner.Worker -c "$STEPS"; true',
+    return pod(f"runner-{n}", f'printf %s "$BURN" >/tmp/burn.sh; cp /bin/bash /tmp/Runner.Worker; until {GET} http://api.{NS}.svc/started/{n}; do sleep 1; done; /tmp/Runner.Worker -c "$STEPS"; true',
                env=env, securityContext={"runAsUser": 1001})
 
 
