@@ -22,6 +22,8 @@ sudo apt install ./ci-profiler-linux-amd64.deb # Debian, Ubuntu
 sudo dnf install ./ci-profiler-linux-amd64.rpm # Fedora, RHEL
 ```
 
+To check the download first, get `SHA256SUMS` from the same release and run `sha256sum -c --ignore-missing SHA256SUMS` next to it.
+
 Then choose at least one [output](outputs.md) in `/etc/ci-profiler/env`, such as files. None is on by default, and nothing is recorded without one:
 
 ```sh

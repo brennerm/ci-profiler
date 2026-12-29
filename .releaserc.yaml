@@ -13,6 +13,7 @@ plugins:
         set -eu
         version=${nextRelease.gitTag} image=ghcr.io/brennerm/ci-profiler
         make packages VERSION=${nextRelease.version}
+        (cd bin && sha256sum agent-linux-* ci-profiler-linux-* > SHA256SUMS)
         sum() { sha256sum "bin/agent-linux-$1" | cut -d' ' -f1; }
         jq -n --arg v "$version" --arg a "$(sum amd64)" --arg b "$(sum arm64)" \
           '{version: $v, sha256: {amd64: $a, arm64: $b}}' > action/release.json
@@ -28,7 +29,7 @@ plugins:
     - assets: [action/release.json, dist, gitlab/ci-profiler.yml, kubernetes/chart/Chart.yaml, kubernetes/ci-profiler.yaml]
       message: "chore(release): ${nextRelease.version}"
   - - "@semantic-release/github"
-    - assets: [bin/agent-linux-*, bin/ci-profiler-linux-*]
+    - assets: [bin/agent-linux-*, bin/ci-profiler-linux-*, bin/SHA256SUMS]
       successComment: false
       failComment: false
       failTitle: false
