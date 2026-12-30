@@ -756,7 +756,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		}
 		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail+x.note, x.tags, x.start, x.end)
 	}
-	p("```\n\n<sub>Red, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded.</sub>")
+	p("```\n\n<p align=\"right\"><sub>Red, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded.</sub></p>")
 }
 
 func cell(s string) string {
