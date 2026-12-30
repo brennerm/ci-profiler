@@ -12,7 +12,7 @@ build:
     - npm ci
 ```
 
-The job's page then has a link to the [HTML report](outputs.md#html-report), under "CI profiler". It is in the job's artifacts, in `ci-profile/`, next to the full data. To send it to [OpenTelemetry](outputs.md#opentelemetry) as well, set the same inputs as in the GitHub Action:
+The job's page then has a link to the [HTML report](outputs.md#html-report), "CI profile" under "External links". It is in the job's artifacts, in `ci-profile/`, next to the full data. To send it to [OpenTelemetry](outputs.md#opentelemetry) as well, set the same inputs as in the GitHub Action:
 
 ```yaml
 include:

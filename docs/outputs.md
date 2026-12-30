@@ -16,7 +16,7 @@ The systemd service reads these variables from `/etc/ci-profiler/env`, one `NAME
 
 The timeline and all tables as one web page, in light or dark mode. It loads nothing from the internet, so it also works as a download.
 
-- **GitLab service container:** in the job's artifacts as `ci-profile/summary.html`, with a link on the job's page under "CI profiler". GitLab only opens it in the browser if the server has [GitLab Pages](https://docs.gitlab.com/ci/jobs/job_artifacts/) turned on, as on GitLab.com. For private and internal projects, it also needs Pages access control. The project doesn't need a Pages site. Without that, the link leads to the download.
+- **GitLab service container:** in the job's artifacts as `ci-profile/summary.html`, with the link "CI profile" on the job's page, under "External links". GitLab.com first shows a notice that you are leaving GitLab. GitLab only opens it in the browser if the server has [GitLab Pages](https://docs.gitlab.com/ci/jobs/job_artifacts/) turned on, as on GitLab.com. For private and internal projects, it also needs Pages access control. The project doesn't need a Pages site. Without that, the link leads to the download.
 - **GitHub Action:** the artifact `ci-profile-<job id>.html`, not zipped.
 - **Service and DaemonSet:** `summary.html` in each job's directory.
 
