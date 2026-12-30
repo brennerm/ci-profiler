@@ -129,6 +129,19 @@ func share(pulls []*pull) {
 			p.Shared++
 		}
 	}
+	// Docker doesn't mention any layers to a pull that waited until another had
+	// them all. They weren't there yet if the other found them after this started.
+	for _, p := range pulls {
+		if p.Failed || p.Found != 0 || p.Cached != 0 {
+			continue
+		}
+		for _, o := range pulls {
+			if !o.Failed && o.Image == p.Image && o.Found > p.Start && o.Found < p.End {
+				p.Shared = len(o.sizes) + o.Shared
+				break
+			}
+		}
+	}
 	for _, p := range pulls {
 		p.count()
 	}

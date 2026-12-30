@@ -42,6 +42,30 @@ func TestPullMessages(t *testing.T) {
 	}
 }
 
+// Docker told these pulls nothing about layers.
+func TestSharedWithoutMessages(t *testing.T) {
+	at := func(image string, start, found, end float64, sizes map[string]uint64) *pull {
+		return &pull{Pull: model.Pull{Image: image, Start: start, Found: found, End: end}, sizes: sizes}
+	}
+	l := []*pull{
+		at("a", 1, 0, 9, nil), // started first, but waited for the next
+		at("a", 2, 4, 8, map[string]uint64{"aa": 10, "bb": 20}),
+		at("a", 3, 0, 9, nil),
+		at("a", 5, 0, 9, nil), // too late to know whether they were there
+		at("b", 3, 0, 9, nil),
+		at("a", 10, 0, 11, nil),
+	}
+	share(l)
+	for i, want := range []int{2, 0, 2, 0, 0, 0} {
+		if l[i].Shared != want {
+			t.Errorf("pull %d: got %d shared, want %d", i, l[i].Shared, want)
+		}
+	}
+	if l[1].Layers != 2 || l[0].Layers != 0 {
+		t.Errorf("got %+v and %+v", l[0].Pull, l[1].Pull)
+	}
+}
+
 func TestSharedLayers(t *testing.T) {
 	at := func(start, end float64, sizes map[string]uint64) *pull {
 		return &pull{Pull: model.Pull{Start: start, End: end}, sizes: sizes}

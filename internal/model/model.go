@@ -123,7 +123,7 @@ type Pull struct {
 	Downloaded float64 `json:"downloaded_ms,omitempty"`
 	Layers     int     `json:"layers"` // downloaded
 	Cached     int     `json:"cached"` // layers that were already there
-	// Layers that an earlier pull was downloading at that moment. They only count for that one.
+	// Layers that another pull was downloading at that moment. They only count for that one.
 	Shared   int    `json:"shared,omitempty"`
 	Size     uint64 `json:"size"`  // of the downloaded layers that Docker gave a size for
 	Sized    int    `json:"sized"` // how many that were
