@@ -6,6 +6,7 @@ release: 1
 section: devel
 maintainer: Max Brenner <max@shipit.dev>
 homepage: https://github.com/brennerm/ci-profiler
+license: MIT
 description: |
   Profiles CI jobs on self-hosted runners
   Runs next to runners of GitHub Actions or GitLab and writes or sends one
