@@ -31,7 +31,8 @@ var finishScript []byte
 func gitlab(args []string) error {
 	fs := flag.NewFlagSet("gitlab", flag.ExitOnError)
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
-	artifact := fs.Bool("artifact", true, "hand the report to the job, for its artifacts")
+	artifact := fs.Bool("artifact", true, "hand the full report to the job, for its artifacts")
+	page := fs.Bool("html", true, "hand the summary to the job as a web page, for its artifacts and a link on the job's page")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -44,22 +45,22 @@ func gitlab(args []string) error {
 	}
 	dir := filepath.Join(builds, ".ci-profiler")
 	var outs []output
-	if *artifact {
+	if *artifact || *page {
 		// Volumes can outlive jobs, so this also deletes reports of earlier ones.
-		outs = append(outs, &files{dir: dir, maxAge: 24 * time.Hour})
+		outs = append(outs, &files{dir: dir, full: *artifact, html: *page, maxAge: 24 * time.Hour})
 	}
 	// For the job's log, because nobody sees this one.
 	var messages strings.Builder
 	exporter, err := otlp.FromEnv(otlpEnv(os.Getenv))
 	switch {
-	case err != nil && !*artifact:
+	case err != nil && len(outs) == 0:
 		return err
 	case err != nil:
 		fmt.Fprintln(&messages, "ci-profiler: nothing was sent to OpenTelemetry:", err)
 	case exporter != nil:
 		outs = append(outs, backend{exporter})
-	case !*artifact:
-		return errors.New(`no output is on: set "artifact" or "otlp-endpoint"`)
+	case len(outs) == 0:
+		return errors.New(`no output is on: set "html", "artifact" or "otlp-endpoint"`)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

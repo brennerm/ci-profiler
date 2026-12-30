@@ -133,7 +133,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: agent, path: bin }
       - uses: ./
-        with: { agent-path: bin/agent-linux-amd64, artifact: true }
+        with: { agent-path: bin/agent-linux-amd64, html: true, artifact: true }
       - name: Named step
         id: my-step
         run: test/burn.sh named 2
@@ -173,5 +173,5 @@ jobs:
       - uses: brennerm/ci-profiler@main
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
-        with: { pattern: ci-profile-*, path: reports }
+        with: { pattern: "ci-profile-*[0-9]", path: reports } # not the web pages
       - run: python3 test/verify.py reports 4

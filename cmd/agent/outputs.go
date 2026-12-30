@@ -32,7 +32,7 @@ func outputs(s settings) ([]output, error) {
 		if err := os.MkdirAll(s.dir, 0o755); err != nil {
 			return nil, err
 		}
-		f := &files{dir: s.dir, maxAge: time.Duration(s.keepDays) * 24 * time.Hour, maxBytes: int64(s.keepMB) * 1e6}
+		f := &files{dir: s.dir, full: true, html: true, maxAge: time.Duration(s.keepDays) * 24 * time.Hour, maxBytes: int64(s.keepMB) * 1e6}
 		f.prune()
 		res = append(res, f)
 	}

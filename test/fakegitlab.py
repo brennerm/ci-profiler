@@ -1,7 +1,7 @@
 """As much of GitLab as a real GitLab Runner needs to run jobs. As a program, it
 listens on port 80 and offers the jobs of its argument, a JSON list. GET /
 then says how they ended."""
-import gzip, http.server, json, sys, threading
+import gzip, http.server, json, sys, threading, zlib
 
 SECRET = "hunter2-do-not-leak"
 
@@ -15,20 +15,21 @@ def job(n, script, after, services=[], variables=[]):
         "runner_info": {"timeout": 300},
         # The message is longer than what the kernel part reads at once.
         "variables": [var("CI_COMMIT_MESSAGE", "long " * 1000), var("CI_JOB_ID", str(n)), var("CI_JOB_TOKEN", SECRET, False), var("PASSWORD", SECRET, False),
-                      var("CI_JOB_NAME", f"job {n}"), var("CI_PROJECT_PATH", "g/p"), var("CI_CONFIG_PATH", ".gitlab-ci.yml"), var("CI_PIPELINE_ID", "7"),
+                      var("CI_JOB_NAME", f"job {n}"), var("CI_JOB_URL", f"https://gitlab.example.com/g/p/-/jobs/{n}"), var("CI_PROJECT_PATH", "g/p"), var("CI_CONFIG_PATH", ".gitlab-ci.yml"), var("CI_PIPELINE_ID", "7"),
                       var("CI_PIPELINE_SOURCE", "push"), var("CI_PIPELINE_URL", "https://gitlab.example.com/g/p/-/pipelines/7"),
                       var("CI_COMMIT_REF_NAME", "main"), var("CI_COMMIT_SHA", "a" * 40), var("GIT_STRATEGY", "none"), *(var(*v) for v in variables)],
         "steps": [{"name": "script", "script": script, "timeout": 300, "when": "on_success"},
                   {"name": "after_script", "script": after, "timeout": 300, "when": "always"}],
         "image": {"name": "alpine"},
         "services": services,
-        "artifacts": [{"name": "a", "paths": ["result", "ci-profile/"], "when": "always", "artifact_type": "archive", "artifact_format": "zip"}],
+        "artifacts": [{"name": "a", "paths": ["result", "ci-profile/"], "when": "always", "artifact_type": "archive", "artifact_format": "zip"},
+                      {"name": "annotations", "paths": ["ci-profile/annotations.json"], "when": "always", "artifact_type": "annotations", "artifact_format": "gzip"}],
         "features": {"trace_sections": True},
     }
 
 
 todo = []
-log, states, artifacts = {}, {}, {}
+log, states, artifacts, annotations = {}, {}, {}, {}
 sent = []  # to OpenTelemetry
 
 
@@ -54,7 +55,10 @@ class GitLab(http.server.BaseHTTPRequestHandler):
             code, headers = 202, {"Range": f"0-{len(log[n])}", "Job-Status": "running"}
         elif path.endswith("/artifacts"):
             code = 201
-            artifacts[path.split("/")[2]] = body[body.index(b"PK"):]
+            if "artifact_type=annotations" in self.path:
+                annotations[path.split("/")[2]] = zlib.decompressobj(31).decompress(body[body.index(b"\x1f\x8b"):])
+            else:
+                artifacts[path.split("/")[2]] = body[body.index(b"PK"):]
         elif self.command == "PUT":
             states[path.split("/")[2]] = json.loads(body).get("state")
         elif path.startswith("/otlp"):

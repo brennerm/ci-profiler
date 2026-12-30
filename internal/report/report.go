@@ -381,7 +381,6 @@ func covered(l [][2]float64) float64 {
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
-	rec := r.Recording
 	title := "CI profile"
 	if r.JobName != "" {
 		title += ": " + cell(r.JobName)
@@ -389,8 +388,16 @@ func (r *Report) Markdown() string {
 	p("## %s", title)
 	r.warnings(p)
 	r.timeline(p)
+	p("\n<details><summary>Details</summary>")
+	r.details(p)
+	p("\n</details>")
+	return b.String()
+}
 
-	p("\n<details><summary>Details</summary>\n\n### Steps\n")
+// details are the tables and notes below the timeline.
+func (r *Report) details(p func(string, ...any)) {
+	rec := r.Recording
+	p("\n### Steps\n")
 	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Waiting for disk | Network | Idle / other | Downloaded | Active rate | Disk read | Disk written | Peak memory |", rec.CPUs)
 	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
 	for _, s := range r.Steps {
@@ -478,8 +485,6 @@ func (r *Report) Markdown() string {
 	p("- Downloads and uploads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
 	p("- Disk reads don't include what was already in memory. Writes count when a program makes them, and reach the disk later or, for deleted files, never.")
 	p("- Memory of steps and commands is what processes hold themselves, in memory or in swap, without files. Pages that forked processes share count for each of them.")
-	p("\n</details>")
-	return b.String()
 }
 
 // memory says how full the machine was, and how busy its disks.
@@ -622,19 +627,46 @@ func (r *Report) excess() (res []string) {
 	return res
 }
 
-// timeline draws each step with its longest commands and image pulls. The tags
-// only pick styles, whose colors depend on the version of Mermaid. Not "active":
-// in the dark theme, its labels are unreadable next to a bar.
-func (r *Report) timeline(p func(string, ...any)) {
-	rec := r.Recording
-	type bar struct {
-		step       int
-		tags, name string
-		start, end float64
-		rx, tx     uint64
-		atLeast    bool // Docker gave no size for some layers
-		note       string
+// bar is one line of the timeline.
+type bar struct {
+	step       int // len(Steps): outside of them
+	kind       int
+	failed     bool // or killed
+	name       string
+	start, end float64
+	rx, tx     uint64
+	atLeast    bool // Docker gave no size for some layers
+	note       string
+}
+
+const (
+	command = iota // or an image pull
+	wholeStep
+	oomKill // a moment
+)
+
+// detail says how long it took and what it transferred.
+func (x bar) detail() string {
+	res := dur(x.end - x.start)
+	if x.kind == oomKill {
+		res = "after " + dur(x.start)
 	}
+	if x.rx >= 1e6 {
+		res += ", ↓ "
+		if x.atLeast {
+			res += "≥ "
+		}
+		res += size(float64(x.rx))
+	}
+	if x.tx >= 1e6 {
+		res += ", ↑ " + size(float64(x.tx))
+	}
+	return res + x.note
+}
+
+// bars returns each step with its longest commands and image pulls, in the order of the timeline.
+func (r *Report) bars() []bar {
+	rec := r.Recording
 	rx := make([]uint64, len(rec.Procs)) // with everything the process started
 	tx := make([]uint64, len(rec.Procs))
 	for i := len(rec.Procs) - 1; i >= 0; i-- { // parents come before their children
@@ -645,12 +677,6 @@ func (r *Report) timeline(p func(string, ...any)) {
 			tx[up] += tx[i]
 		}
 	}
-	crit := func(failed bool) string {
-		if failed {
-			return "crit, "
-		}
-		return ""
-	}
 	var all, bars []bar
 	stepOf := map[int]int{} // by tag
 	for si, s := range r.Steps {
@@ -659,12 +685,12 @@ func (r *Report) timeline(p func(string, ...any)) {
 			stepOf[rec.Tags[t].ID] = si
 			failed = failed || rec.Procs[rec.Tags[t].Root].Exit != 0
 		}
-		all = append(all, bar{si, "done, " + crit(failed), "Whole step", s.Start, s.End, s.Stat.RX, s.Stat.TX, false, ""})
+		all = append(all, bar{si, wholeStep, failed, "Whole step", s.Start, s.End, s.Stat.RX, s.Stat.TX, false, ""})
 		for _, c := range s.Commands {
 			// Only the command itself, not its descendants.
 			for _, i := range c.procs {
 				if q := rec.Procs[i]; q.Label == c.Label && q.End-q.Start >= 1000 && (q.Parent < 0 || rec.Procs[q.Parent].Label != c.Label) {
-					bars = append(bars, bar{si, crit(q.Exit != 0 || q.OOM), c.Label, q.Start, q.End, rx[i], tx[i], false, ""})
+					bars = append(bars, bar{si, command, q.Exit != 0 || q.OOM, c.Label, q.Start, q.End, rx[i], tx[i], false, ""})
 				}
 			}
 		}
@@ -685,7 +711,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 			case x.Layers == 0 && x.Shared > 0:
 				note = ", shared download"
 			}
-			bars = append(bars, bar{step(x.Tag), crit(x.Failed), "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers, note})
+			bars = append(bars, bar{step(x.Tag), command, x.Failed, "Pull " + path.Base(x.Image), x.Start, x.End, x.Size, 0, x.Sized < x.Layers, note})
 		}
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].end-bars[i].start > bars[j].end-bars[j].start })
@@ -695,10 +721,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		if k.Proc >= 0 {
 			tag = rec.Procs[k.Proc].Tag
 		}
-		all = append(all, bar{step(tag), "milestone, crit, ", "OOM killed " + k.Label, k.Time, k.Time, 0, 0, false, ""})
-	}
-	if len(all) == 0 {
-		return
+		all = append(all, bar{step(tag), oomKill, true, "OOM killed " + k.Label, k.Time, k.Time, 0, 0, false, ""})
 	}
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].step != all[j].step {
@@ -706,6 +729,24 @@ func (r *Report) timeline(p func(string, ...any)) {
 		}
 		return all[i].start < all[j].start
 	})
+	return all
+}
+
+func (r *Report) stepName(i int) string {
+	if i < len(r.Steps) {
+		return r.Steps[i].Name
+	}
+	return "Outside of steps"
+}
+
+// timeline draws the bars with Mermaid. The tags only pick styles, whose colors
+// depend on its version. Not "active": in the dark theme, its labels are
+// unreadable next to a bar.
+func (r *Report) timeline(p func(string, ...any)) {
+	all := r.bars()
+	if len(all) == 0 {
+		return
+	}
 	clean := strings.NewReplacer(":", " ", ";", " ", "#", " ", ",", " ", "`", "", "\n", " ").Replace
 	pad := 75 // Mermaid's default, in pixels. Longer names would run into the bars.
 	end := 0.0
@@ -715,10 +756,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		if section[x.step] != "" {
 			continue
 		}
-		name := "Outside of steps"
-		if x.step < len(r.Steps) {
-			name = clean(r.Steps[x.step].Name)
-		}
+		name := clean(r.stepName(x.step))
 		if c := []rune(name); len(c) > 30 {
 			name = string(c[:29]) + "…"
 		}
@@ -740,21 +778,11 @@ func (r *Report) timeline(p func(string, ...any)) {
 			p("    section %s", section[x.step])
 			last = x.step
 		}
-		detail := dur(x.end - x.start)
-		if strings.HasPrefix(x.tags, "milestone") {
-			detail = "after " + dur(x.start)
+		tags := [...]string{command: "", wholeStep: "done, ", oomKill: "milestone, "}[x.kind]
+		if x.failed {
+			tags += "crit, "
 		}
-		if x.rx >= 1e6 {
-			detail += ", ↓ "
-			if x.atLeast {
-				detail += "≥ "
-			}
-			detail += size(float64(x.rx))
-		}
-		if x.tx >= 1e6 {
-			detail += ", ↑ " + size(float64(x.tx))
-		}
-		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail+x.note, x.tags, x.start, x.end)
+		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), x.detail(), tags, x.start, x.end)
 	}
 	p("```\n\n<p align=\"right\"><sub>Red, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded.</sub></p>")
 }

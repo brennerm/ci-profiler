@@ -81,7 +81,7 @@ func TestPruneOnlyDeletesReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	// These two are the agent's.
-	put(t, dir, "unknown-20260101-100000.000", 90, "report.json", "summary.md")
+	put(t, dir, "unknown-20260101-100000.000", 90, "report.json", "summary.html", "summary.md")
 	put(t, dir, ".new-123", 0, "report.json.tmp")
 
 	(&files{dir: dir, maxAge: time.Hour, maxBytes: 1}).prune()
@@ -97,11 +97,16 @@ func TestPruneOnlyDeletesReports(t *testing.T) {
 }
 
 func TestPut(t *testing.T) {
-	f := &files{dir: t.TempDir(), maxAge: time.Hour, maxBytes: 1}
-	if err := f.put(t.Context(), report.Build(&model.Recording{}, nil, "7", "")); err != nil {
-		t.Fatal(err)
-	}
-	if got := names(t, filepath.Join(f.dir, "7")); !slices.Equal(got, []string{"report.json", "summary.md"}) {
-		t.Errorf("got %v", got)
+	for _, c := range []struct {
+		full, html bool
+		want       []string
+	}{{true, true, []string{"report.json", "summary.html", "summary.md"}}, {true, false, []string{"report.json", "summary.md"}}, {false, true, []string{"summary.html"}}} {
+		f := &files{dir: t.TempDir(), full: c.full, html: c.html, maxAge: time.Hour, maxBytes: 1}
+		if err := f.put(t.Context(), report.Build(&model.Recording{}, nil, "7", "")); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(t, filepath.Join(f.dir, "7")); !slices.Equal(got, c.want) {
+			t.Errorf("got %v, want %v", got, c.want)
+		}
 	}
 }

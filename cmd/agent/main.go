@@ -174,6 +174,7 @@ func makeReport(args []string) error {
 	jobID := fs.String("job-id", "", "job ID")
 	self := fs.String("self", "", "GITHUB_ACTION of the profiler itself, to leave it out")
 	md := fs.String("md", "", "where to write the Markdown summary")
+	page := fs.String("html", "", "where to write the summary as a web page")
 	out := fs.String("json", "", "where to write the full report")
 	send := fs.Bool("send", false, "send the report to OpenTelemetry, as export does, instead of printing the summary")
 	_ = fs.Parse(args)
@@ -204,6 +205,15 @@ func makeReport(args []string) error {
 			return err
 		}
 		if err := writeFile(*out, b); err != nil {
+			return err
+		}
+	}
+	if *page != "" {
+		b, err := rep.HTML()
+		if err != nil {
+			return err
+		}
+		if err := writeFile(*page, b); err != nil {
 			return err
 		}
 	}

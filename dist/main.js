@@ -58,8 +58,8 @@ function outputs() {
     if (!["true", "false", ""].includes(value)) throw new Error(`"${name}" must be true or false`);
     return value === "true";
   };
-  const res = { summary: on("summary"), artifact: on("artifact"), otlp: otlpEnv() };
-  if (!Object.values(res).some(Boolean)) throw new Error('no output is on: set "summary", "artifact" or "otlp-endpoint"');
+  const res = { summary: on("summary"), html: on("html"), artifact: on("artifact"), otlp: otlpEnv() };
+  if (!Object.values(res).some(Boolean)) throw new Error('no output is on: set "summary", "html", "artifact" or "otlp-endpoint"');
   return res;
 }
 

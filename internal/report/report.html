@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>CI profile{{with .Name}}: {{.}}{{end}}</title>
+<style>
+:root {
+	color-scheme: light dark;
+	--surface: #ffffff; --text: #191919; --muted: #666666; --line: #e4e4e4;
+	--step: #b9b9b9; --command: #257de0; --failed: #dc3c3d; --warning: #fbb315;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--surface: #191919; --text: #efefef; --muted: #9c9c9c; --line: #333333;
+		--step: #6b6b6b; --command: #338ced;
+	}
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 24px; max-width: 1400px; background: var(--surface); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+h1 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+h2 { margin: 32px 0 8px; font-size: 17px; }
+p { margin: 8px 0; }
+a { color: var(--command); }
+code { font: 12.5px ui-monospace, monospace; }
+.muted { color: var(--muted); overflow-wrap: anywhere; }
+.alert { padding: 8px 12px; border-left: 4px solid var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.alert::before { content: "⚠ Warning: "; font-weight: 600; }
+.caution { border-color: var(--failed); background: color-mix(in srgb, var(--failed) 12%, transparent); }
+.caution::before { content: "✕ "; }
+.timeline { margin: 24px 0 8px; }
+.row { display: grid; grid-template-columns: minmax(90px, 24%) minmax(0, 1fr) minmax(90px, 21%); column-gap: 12px; align-items: center; }
+.row > :first-child { padding-left: 14px; }
+.row.step { margin-top: 6px; font-weight: 600; }
+.row.step > :first-child { padding-left: 0; }
+.row:not(.head):hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail { font-weight: 400; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 22px; background: linear-gradient(to right, var(--line) 1px, transparent 1px) 0 0 / var(--every) 100%; }
+.step .track, .head .track { height: 24px; }
+.head .track { background: none; }
+.head span { position: absolute; bottom: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.bar { position: absolute; top: 5px; height: 12px; min-width: 2px; border-radius: 3px; background: var(--command); }
+.step .bar { top: 8px; height: 8px; background: var(--step); }
+.failed .bar { background: var(--failed); }
+.point .bar { width: 10px; height: 10px; top: 6px; margin-left: -5px; border-radius: 1px; transform: rotate(45deg); }
+.failed b { color: var(--text); }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+td { font-variant-numeric: tabular-nums; }
+.n { text-align: right; }
+@media print { .bar { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+</style>
+</head>
+<body>
+<h1>CI profile{{with .Name}}: {{.}}{{end}}</h1>
+{{with .Run}}<p class="muted">{{.Repository}}{{with .Workflow}} · {{.}}{{end}}{{with .Branch}} · {{.}}{{end}}{{with .Commit}} · {{printf "%.8s" .}}{{end}}{{with .URL}} · <a href="{{.}}">Open the run</a>{{end}}</p>
+{{end}}{{.Warnings}}
+{{if .Lines}}<div class="timeline" style="--every: {{.Every}}%">
+<div class="row head"><div></div><div class="track">{{range .Ticks}}<span style="left: {{.Left}}%">{{.Text}}</span>{{end}}</div><div></div></div>
+{{range .Lines}}<div class="row{{if .Step}} step{{end}}{{if .Failed}} failed{{end}}{{if .Point}} point{{end}}" title="{{.Name}}{{with .Detail}}: {{.}}{{end}}{{with .When}}, {{.}}{{end}}"><div class="name">{{.Name}}</div><div class="track">{{if .Detail}}<div class="bar" style="left: {{.Left}}%{{if not .Point}}; width: {{.Width}}%{{end}}"></div>{{end}}</div><div class="detail">{{if and .Failed (not .Point)}}<b>✕ failed</b>, {{end}}{{.Detail}}</div></div>
+{{end}}</div>
+<p class="muted">Gray is a whole step, blue one of its longest commands or an image pull, and red means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded.</p>
+{{end}}{{.Details}}
+</body>
+</html>

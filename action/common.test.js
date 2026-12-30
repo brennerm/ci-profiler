@@ -28,7 +28,7 @@ test("sends nothing without an endpoint, even if the job has one for its own pro
 	assert.strictEqual(otlpEnv({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://job' }), undefined);
 });
 test('turns each output on by itself', () => {
-	const names = ['SUMMARY', 'ARTIFACT', 'OTLP-ENDPOINT'];
+	const names = ['SUMMARY', 'HTML', 'ARTIFACT', 'OTLP-ENDPOINT'];
 	const on = (...values) => {
 		names.forEach((n, i) => (process.env[`INPUT_${n}`] = values[i]));
 		try {
@@ -37,12 +37,12 @@ test('turns each output on by itself', () => {
 			names.forEach((n) => delete process.env[`INPUT_${n}`]);
 		}
 	};
-	assert.deepStrictEqual(on('true', 'false', ''), [true, false, false]);
-	assert.deepStrictEqual(on('False', 'True', ''), [false, true, false]);
-	assert.deepStrictEqual(on('false', 'false', 'http://backend'), [false, false, true]);
-	assert.deepStrictEqual(on('true', 'true', 'http://backend'), [true, true, true]);
-	assert.throws(() => on('false', 'false', ''), /no output/);
-	assert.throws(() => on('true', 'yes', ''), /"artifact" must be/);
+	assert.deepStrictEqual(on('true', 'false', 'false', ''), [true, false, false, false]);
+	assert.deepStrictEqual(on('False', 'True', '', ''), [false, true, false, false]);
+	assert.deepStrictEqual(on('false', 'false', 'true', 'http://backend'), [false, false, true, true]);
+	assert.deepStrictEqual(on('true', 'true', 'true', 'http://backend'), [true, true, true, true]);
+	assert.throws(() => on('false', 'false', 'false', ''), /no output/);
+	assert.throws(() => on('true', 'true', 'yes', ''), /"artifact" must be/);
 });
 test('passes on only the inputs', () => {
 	process.env['INPUT_OTLP-TRACES-ENDPOINT'] = 'https://backend/v1/traces';
