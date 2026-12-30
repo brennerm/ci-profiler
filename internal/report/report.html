@@ -24,6 +24,7 @@ h2 { margin: 32px 0 8px; font-size: 17px; }
 p { margin: 8px 0; }
 a { color: var(--command); }
 code { font: 12.5px ui-monospace, monospace; }
+.icon { display: inline-block; width: 14px; height: 14px; margin-right: 3px; vertical-align: -2px; fill: currentColor; }
 .muted { color: var(--muted); overflow-wrap: anywhere; }
 .alert { padding: 8px 12px; border-left: 4px solid var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .alert::before { content: "⚠ Warning: "; font-weight: 600; }
@@ -56,14 +57,16 @@ td { font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-<h1>CI profile{{with .Name}}: {{.}}{{end}}</h1>
+{{with .Icons}}<svg width="0" height="0" style="position: absolute" aria-hidden="true">{{range $name, $icon := .}}<symbol id="i-{{$name}}" viewBox="0 0 24 24"><path d="{{$icon.Path}}"/></symbol>{{end}}</svg>
+{{end}}<h1>CI profile{{with .Name}}: {{.}}{{end}}</h1>
 {{with .Run}}<p class="muted">{{.Repository}}{{with .Workflow}} · {{.}}{{end}}{{with .Branch}} · {{.}}{{end}}{{with .Commit}} · {{printf "%.8s" .}}{{end}}{{with .URL}} · <a href="{{.}}">Open the run</a>{{end}}</p>
 {{end}}{{.Warnings}}
 {{if .Lines}}<div class="timeline" style="--every: {{.Every}}%">
 <div class="row head"><div></div><div class="track">{{range .Ticks}}<span style="left: {{.Left}}%">{{.Text}}</span>{{end}}</div><div></div></div>
-{{range .Lines}}<div class="row{{if .Step}} step{{end}}{{if .Failed}} failed{{end}}{{if .Point}} point{{end}}" title="{{.Name}}{{with .Detail}}: {{.}}{{end}}{{with .When}}, {{.}}{{end}}"><div class="name">{{.Name}}</div><div class="track">{{if .Detail}}<div class="bar" style="left: {{.Left}}%{{if not .Point}}; width: {{.Width}}%{{end}}"></div>{{end}}</div><div class="detail">{{if and .Failed (not .Point)}}<b>✕ failed</b>, {{end}}{{.Detail}}</div></div>
+{{range .Lines}}<div class="row{{if .Step}} step{{end}}{{if .Failed}} failed{{end}}{{if .Point}} point{{end}}" title="{{.Name}}{{with .Detail}}: {{.}}{{end}}{{with .When}}, {{.}}{{end}}"><div class="name">{{if not .Step}}<svg class="icon" aria-hidden="true">{{with .Icon}}<use href="#i-{{.}}"/>{{end}}</svg> {{end}}{{.Name}}</div><div class="track">{{if .Detail}}<div class="bar" style="left: {{.Left}}%{{if not .Point}}; width: {{.Width}}%{{end}}"></div>{{end}}</div><div class="detail">{{if and .Failed (not .Point)}}<b>✕ failed</b>, {{end}}{{.Detail}}</div></div>
 {{end}}</div>
 <p class="muted">Gray is a whole step, blue one of its longest commands or an image pull, and red means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded.</p>
 {{end}}{{.Details}}
-</body>
+{{with .Icons}}<p class="muted">Logos are trademarks of their owners.{{range .}}{{with .Credit}} {{.}}.{{end}}{{end}}</p>
+{{end}}</body>
 </html>

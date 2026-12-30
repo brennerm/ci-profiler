@@ -18,6 +18,7 @@ var pageTemplate = template.Must(template.New("").Parse(page))
 // line is a bar as the page shows it. Left and Width are percentages.
 type line struct {
 	Name, Detail, When  string
+	Icon                string
 	Step, Failed, Point bool
 	Left, Width         float64
 }
@@ -36,9 +37,18 @@ func (r *Report) HTML() ([]byte, error) {
 	r.warnings(to(&warnings))
 	r.details(to(&details))
 	lines, ticks, every := r.lines()
+	table := toHTML(details.String())
+	used := map[string]icon{} // the page only has these
+	for _, l := range lines {
+		used[l.Icon] = icons[l.Icon]
+	}
+	for _, m := range iconUse.FindAllStringSubmatch(string(table), -1) {
+		used[m[1]] = icons[m[1]]
+	}
+	delete(used, "")
 	var b bytes.Buffer
 	err := pageTemplate.Execute(&b, map[string]any{
-		"Name": r.JobName, "Run": r.Run, "Warnings": toHTML(warnings.String()), "Details": toHTML(details.String()),
+		"Name": r.JobName, "Run": r.Run, "Warnings": toHTML(warnings.String()), "Details": table, "Icons": used,
 		"Lines": lines, "Ticks": ticks, "Every": every,
 	})
 	return b.Bytes(), err
@@ -61,11 +71,11 @@ func (r *Report) lines() (res []line, ticks []tick, every float64) {
 			res = append(res, line{Name: r.stepName(x.step), Step: true})
 		}
 		last = x.step
-		name := x.name
+		name, logo := x.name, iconFor(x.name)
 		if x.kind == wholeStep {
-			name = r.stepName(x.step)
+			name, logo = r.stepName(x.step), ""
 		}
-		res = append(res, line{Name: name, Detail: x.detail(), When: fmt.Sprintf("from %s to %s", dur(x.start-start), dur(x.end-start)),
+		res = append(res, line{Name: name, Icon: logo, Detail: x.detail(), When: fmt.Sprintf("from %s to %s", dur(x.start-start), dur(x.end-start)),
 			Step: x.kind == wholeStep, Failed: x.failed, Point: x.kind == oomKill,
 			Left: 100 * (x.start - start) / total, Width: 100 * (x.end - x.start) / total})
 	}
@@ -90,10 +100,14 @@ var inline = []struct {
 	from *regexp.Regexp
 	to   string
 }{
-	{regexp.MustCompile("`([^`]*)`"), "<code>$1</code>"},
 	{regexp.MustCompile(`\*\*([^*<]+)\*\*`), "<b>$1</b>"},
 	{regexp.MustCompile(`\*\(([^*<]+)\)\*`), "<i>($1)</i>"},
 }
+
+var (
+	code    = regexp.MustCompile("`([^`]*)`")
+	iconUse = regexp.MustCompile(`href="#i-(\w+)"`)
+)
 
 // toHTML converts what warnings and details write, so not Markdown in general.
 // Names come from the job, so all of the text is escaped before any tag is added.
@@ -101,7 +115,14 @@ func toHTML(md string) template.HTML {
 	const pipe = "\x00" // cell's escaped ones
 	text := func(s string) string {
 		s = strings.NewReplacer("&lt;", "<", pipe, "|").Replace(strings.TrimSpace(s))
-		s = html.EscapeString(s)
+		s = code.ReplaceAllStringFunc(html.EscapeString(s), func(c string) string {
+			c = strings.Trim(c, "`")
+			logo := ""
+			if name := iconFor(c); name != "" {
+				logo = `<svg class="icon" aria-hidden="true"><use href="#i-` + name + `"/></svg> `
+			}
+			return logo + "<code>" + c + "</code>"
+		})
 		for _, x := range inline {
 			s = x.from.ReplaceAllString(s, x.to)
 		}

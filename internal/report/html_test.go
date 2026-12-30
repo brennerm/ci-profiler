@@ -28,7 +28,7 @@ func TestHTML(t *testing.T) {
 	}
 	page := string(b)
 	for _, want := range []string{
-		"<h2>Steps</h2>", "<h2>Data quality</h2>", `<p class="alert warning">Memory was nearly full`, `<p class="alert caution">The kernel killed <code>node</code> in &lt;script&gt;`,
+		"<h2>Steps</h2>", "<h2>Data quality</h2>", `<p class="alert warning">Memory was nearly full`, `<use href="#i-nodedotjs"/></svg> <code>node</code> in &lt;script&gt;`,
 		`<td>&lt;script&gt;alert(&#34;1&#34;)&lt;/script&gt; a|b</td><td class="n">10.0 s</td>`, `<td class="n">2.0 MB/s</td><td>&lt;b&gt;host</td>`,
 		`<div class="bar" style="left: 10%; width: 50%"></div>`, `<div class="bar" style="left: 50%"></div>`, "<b>✕ failed</b>, 10.0 s", `<span style="left: 20%">0:02</span>`,
 	} {
@@ -36,11 +36,30 @@ func TestHTML(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, page)
 		}
 	}
+	if strings.Count(page, `<symbol id="i-npm"`) != 1 || strings.Count(page, "<symbol") != 2 || strings.Count(page, `href="#i-npm"`) < 3 { // npm and node
+		t.Errorf("logos in:\n%s", page)
+	}
 	// It has to work as a download, and names in it come from the job.
 	if bad := regexp.MustCompile(`(?i)<script|<b>host|javascript:|<link|\bsrc=|url\(|@import`).FindString(page); bad != "" {
 		t.Errorf("%q in:\n%s", bad, page)
 	}
 	if _, err := Build(&model.Recording{}, nil, "1", "").HTML(); err != nil {
 		t.Errorf("empty recording: %v", err)
+	}
+}
+
+func TestIconFor(t *testing.T) {
+	for label, want := range map[string]string{
+		"npm ci": "npm", "npx": "npm", "node install.js": "nodedotjs", "python3.12 -": "python", "pip install": "pypi", "Pull postgres:17": "docker",
+		"OOM killed go test": "go", "git-remote-https": "git", "mvn verify": "apachemaven", "cargo build": "", "my-tool": "", "": "", "sh (step script)": "",
+	} {
+		if got := iconFor(label); got != want {
+			t.Errorf("%q: got %q, want %q", label, got, want)
+		}
+	}
+	for program, name := range iconNames {
+		if icons[name].Path == "" {
+			t.Errorf("no logo %q for %q", name, program)
+		}
 	}
 }
