@@ -24,7 +24,7 @@ spec:
       nodeSelector: {"kubernetes.io/os":"linux"}
       containers:
         - name: agent
-          image: ghcr.io/brennerm/ci-profiler:v1.0.0-beta.4
+          image: ghcr.io/brennerm/ci-profiler:v1.0.0-beta.5
           imagePullPolicy: IfNotPresent
           args: ["daemon","-ready","/run/ci-profiler.ready"]
           # Where reports go: files, with CI_PROFILER_OUT=/var/lib/ci-profiler in
