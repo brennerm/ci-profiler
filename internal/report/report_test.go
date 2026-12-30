@@ -55,6 +55,7 @@ func TestBuild(t *testing.T) {
 		Memory:   model.Memory{Total: 16e9, Peak: 15e9},
 		Disk:     model.Disk{Read: 5e6, Written: 3e6, Ops: 42, Busy: 2500, Samples: [][4]uint64{{100, 5e6, 3e6, 42}}},
 		OOMKills: []model.OOMKill{{Time: 2900, Label: "npm ci", Proc: 2}, {Label: "java", Proc: -1}},
+		Lost:     model.Lost{Procs: 3},
 		Untagged: model.Stat{CPU: 1e9},
 		Conns:    []model.Conn{{Proc: 2, Host: "registry.npmjs.org", RX: 6e6}, {Proc: 3, Host: "cdn.example.com", RX: 2e6}},
 	}
@@ -76,6 +77,12 @@ func TestBuild(t *testing.T) {
 		"400.0 MB |", "300.0 MB | downloaded 8.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+	top, _, _ := strings.Cut(md, "### Timeline")
+	for _, want := range []string{"Memory was nearly full", "killed `npm ci` in", "killed `java` outside", "lost 0 events, 3 process"} {
+		if !strings.Contains(top, want) {
+			t.Errorf("missing %q above the timeline in:\n%s", want, md)
 		}
 	}
 }

@@ -346,6 +346,7 @@ func (r *Report) Markdown() string {
 		title += ": " + cell(r.JobName)
 	}
 	p("## %s", title)
+	r.warnings(p)
 	r.timeline(p)
 
 	p("\n<details><summary>Steps</summary>\n")
@@ -439,9 +440,6 @@ func (r *Report) Markdown() string {
 	for _, l := range r.excess() {
 		p("- **Uncertain:** %s", l)
 	}
-	if l := rec.Lost; l != (model.Lost{}) {
-		p("- **Incomplete:** lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
-	}
 	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
 	p("- Downloads and uploads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
 	p("- Disk reads don't include what was already in memory. Writes count when a program makes them, and reach the disk later or, for deleted files, never.")
@@ -450,7 +448,7 @@ func (r *Report) Markdown() string {
 	return b.String()
 }
 
-// memory says how full the machine was, and what the kernel killed.
+// memory says how full the machine was, and how busy its disks.
 func (r *Report) memory(p func(string, ...any)) {
 	rec := r.Recording
 	m := rec.Memory
@@ -461,7 +459,15 @@ func (r *Report) memory(p func(string, ...any)) {
 	if d := rec.Disk; len(d.Samples) > 0 && rec.Duration > 0 {
 		p("Its disks read %s and wrote %s in %d operations, and were busy %.0f%% of the time.", size(float64(d.Read)), size(float64(d.Written)), d.Ops, min(100, 100*d.Busy/rec.Duration))
 	}
-	if float64(m.Peak) > 0.9*float64(m.Total) {
+}
+
+// warnings are always visible, unlike the sections with the details.
+func (r *Report) warnings(p func(string, ...any)) {
+	rec := r.Recording
+	if l := rec.Lost; l != (model.Lost{}) {
+		p("\n> [!WARNING]\n> This profile is incomplete: it lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
+	}
+	if m := rec.Memory; float64(m.Peak) > 0.9*float64(m.Total) {
 		p("\n> [!WARNING]\n> Memory was nearly full, which can slow down a job or get processes killed.")
 	}
 	for _, k := range rec.OOMKills {
