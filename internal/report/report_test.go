@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/brennerm/ci-profiler/internal/detect"
 	"github.com/brennerm/ci-profiler/internal/model"
 )
 
@@ -74,6 +75,15 @@ func TestBuild(t *testing.T) {
 		"400.0 MB |", "300.0 MB | downloaded 8.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+}
+
+func TestInstallsAreLabels(t *testing.T) {
+	for l := range installs {
+		args := strings.Fields(l)
+		if got, ok := detect.Command("/usr/bin/"+args[0], args); got != l || !ok {
+			t.Errorf("%q shows as %q", l, got)
 		}
 	}
 }

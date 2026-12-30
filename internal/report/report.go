@@ -46,16 +46,25 @@ type Command struct {
 	procs []int
 }
 
-// installs are the commands that get their packages from a cache if they can.
+// installs are the commands that get their packages from a cache if they can. Not gem install and
+// helm dependency: these download an index of 0.7 and 7 MB each time.
 var installs = map[string]bool{
-	"npm ci": true, "npm install": true, "npm i": true, "npm add": true,
-	"pnpm install": true, "pnpm i": true, "pnpm add": true, "pnpm fetch": true,
-	"yarn install": true, "yarn add": true, "pip install": true, "pip download": true, "pip wheel": true,
-	"uv sync": true, "uv pip": true, "go mod": true, "cargo fetch": true,
+	"npm ci": true, "npm clean-install": true, "npm install": true, "npm install-test": true, "npm i": true, "npm add": true,
+	"pnpm ci": true, "pnpm install": true, "pnpm i": true, "pnpm add": true, "pnpm fetch": true,
+	"yarn install": true, "yarn add": true, "bun install": true, "bun i": true, "bun add": true, "bun ci": true,
+	"deno install": true, "deno ci": true, "playwright install": true,
+	"pip install": true, "pip download": true, "pip wheel": true, "pipenv install": true, "pipenv sync": true,
+	"poetry install": true, "poetry add": true, "poetry sync": true, "pre-commit install-hooks": true,
+	"uv sync": true, "uv pip": true, "uv add": true, "uv tool": true,
+	"go mod": true, "go get": true, "go install": true, "cargo fetch": true, "rustup toolchain": true, "rustup target": true, "rustup component": true,
+	"bundle install": true, "composer install": true, "dotnet restore": true, "flutter pub": true, "terraform init": true,
+	"mvn dependency:go-offline": true, "mvn dependency:resolve": true, "gradle dependencies": true,
+	"apt-get install": true, "apt install": true, "apk add": true, "dnf install": true,
 }
 
 // shortcut: a cold install of less than this counts as warm, use file opens in the cache if that matters.
-// npm and pip ask the registry about each package even with a full cache, which took up to 24 kB.
+// Some ask the registry about each package even with a full cache, and go over it with many: pip took
+// 114 kB for 95 packages, uv pip 306 kB, and npm install without a lockfile 261 kB for 394.
 const warmLimit = 100_000
 
 type Download struct {
