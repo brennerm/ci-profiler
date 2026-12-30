@@ -68,11 +68,12 @@ var installs = map[string]bool{
 const warmLimit = 500_000
 
 type Download struct {
-	Step    string `json:"step"`
-	Command string `json:"command"`
-	Process string `json:"process"`
-	Host    string `json:"host"`
-	RX      uint64 `json:"rx"`
+	Step    string  `json:"step"`
+	Command string  `json:"command"`
+	Process string  `json:"process"`
+	Host    string  `json:"host"`
+	RX      uint64  `json:"rx"`
+	Active  float64 `json:"active_ms"` // for how long data came in
 }
 
 type Usage struct {
@@ -223,7 +224,12 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 		r.Steps = append(r.Steps, st)
 	}
 
+	tags := map[int]*model.Tag{}
+	for i := range rec.Tags {
+		tags[rec.Tags[i].ID] = &rec.Tags[i]
+	}
 	down := map[Download]uint64{}
+	active := map[Download][][2]float64{}
 	for _, c := range rec.Conns {
 		if c.RX == 0 {
 			continue
@@ -236,10 +242,12 @@ func Build(rec *model.Recording, job *steps.Job, jobID, self string) *Report {
 		if c.Via != "" {
 			process = c.Via
 		}
-		down[Download{Step: o.step, Command: o.cmd, Process: process, Host: c.Host}] += c.RX
+		d := Download{Step: o.step, Command: o.cmd, Process: process, Host: c.Host}
+		down[d] += c.RX
+		active[d] = append(active[d], receiving(rec, c, tags[rec.Procs[c.Proc].Tag])...)
 	}
 	for d, n := range down {
-		d.RX = n
+		d.RX, d.Active = n, covered(active[d])
 		r.Downloads = append(r.Downloads, d)
 	}
 	sort.Slice(r.Downloads, func(i, j int) bool {
@@ -337,6 +345,39 @@ func commands(rec *model.Recording, kids [][]int, roots []int) []Command {
 	return res
 }
 
+// receiving returns when c received data: between its first and last use, without the
+// intervals in which its tag got nothing, such as when a kept connection was idle.
+func receiving(rec *model.Recording, c model.Conn, t *model.Tag) [][2]float64 {
+	var res [][2]float64
+	if t != nil {
+		at, next := t.Start, firstInterval(rec, t.Start)
+		for _, sl := range t.Slices {
+			if at >= c.Last {
+				break
+			}
+			if from, to := max(at, c.First), min(next, c.Last); sl[3] > 0 && from < to {
+				res = append(res, [2]float64{from, to})
+			}
+			at, next = next, next+rec.SliceMS
+		}
+	}
+	if res == nil { // no tag, or its sample was a little late
+		return [][2]float64{{c.First, c.Last}}
+	}
+	return res
+}
+
+// covered adds up the times, but those that overlap only once.
+func covered(l [][2]float64) float64 {
+	sort.Slice(l, func(i, j int) bool { return l[i][0] < l[j][0] })
+	sum, end := 0.0, 0.0
+	for _, x := range l {
+		sum += max(0, x[1]-max(x[0], end))
+		end = max(end, x[1])
+	}
+	return sum
+}
+
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
@@ -364,12 +405,8 @@ func (r *Report) Markdown() string {
 		if s.Match == "estimated" {
 			name += " *(estimated)*"
 		}
-		rate := "–"
-		if s.NetActive > 0 && s.Stat.RX >= 1<<20 {
-			rate = size(float64(s.Stat.RX)/(s.NetActive/1000)) + "/s"
-		}
 		p("| %s | %s | %.1f | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |", name, dur(w), s.Cores,
-			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), rate,
+			pct(s.Time.CPU), pct(s.Time.CPUWait), pct(s.Time.Disk), pct(s.Time.Net), pct(s.Time.Idle), size(float64(s.Stat.RX)), speed(s.Stat.RX, s.NetActive),
 			size(float64(s.Stat.DiskRead)), size(float64(s.Stat.DiskWritten)), memSize(s.Mem))
 	}
 	r.memory(p)
@@ -403,13 +440,13 @@ func (r *Report) Markdown() string {
 
 	if len(r.Downloads) > 0 {
 		p("\n### Downloads\n")
-		p("| Size | From | Process | Command | Step |\n|--:|---|---|---|---|")
+		p("| Size | Speed | From | Process | Command | Step |\n|--:|--:|---|---|---|---|")
 		for _, d := range r.Downloads[:min(15, len(r.Downloads))] {
 			cmd := "–"
 			if d.Command != "" {
 				cmd = "`" + d.Command + "`"
 			}
-			p("| %s | %s | `%s` | %s | %s |", size(float64(d.RX)), cell(d.Host), d.Process, cmd, cell(d.Step))
+			p("| %s | %s | %s | `%s` | %s | %s |", size(float64(d.RX)), speed(d.RX, d.Active), cell(d.Host), d.Process, cmd, cell(d.Step))
 		}
 	}
 	r.pulls(p)
@@ -508,20 +545,26 @@ func (r *Report) pulls(p func(string, ...any)) {
 	l := append([]model.Pull(nil), rec.Pulls...)
 	sort.SliceStable(l, func(i, j int) bool { return l[i].End-l[i].Start > l[j].End-l[j].Start })
 	p("\n### Image pulls\n")
-	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size | Cache |\n|---|---|--:|--:|--:|--:|---|--:|---|")
+	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size | Speed | Cache |\n|---|---|--:|--:|--:|--:|---|--:|--:|---|")
 	for _, x := range l[:min(15, len(l))] {
-		find, down, unpack, bytes := dur(x.End-x.Start), "–", "–", "–"
+		find, down, unpack, bytes, rate := dur(x.End-x.Start), "–", "–", "–", "–"
 		if x.Found > 0 {
 			got := x.Downloaded
 			if got < x.Found {
 				got = x.Found // everything arrived before Docker reported it
 			}
 			find, down, unpack = dur(x.Found-x.Start), dur(got-x.Found), dur(x.End-got)
+			if x.Shared == 0 && !x.Partial { // else some of the time was for layers that aren't in the size
+				rate = speed(x.Size, got-x.Found)
+			}
 		}
 		if x.Size > 0 {
 			bytes = size(float64(x.Size))
 			if x.Sized < x.Layers {
 				bytes = "≥ " + bytes
+				if rate != "–" {
+					rate = "≥ " + rate
+				}
 			}
 		} else if x.Layers > 0 {
 			bytes = "unknown"
@@ -548,7 +591,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 		case x.Partial:
 			layers = "at least " + layers
 		}
-		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes, cache)
+		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes, rate, cache)
 	}
 }
 
@@ -739,6 +782,14 @@ func memSize(b uint64) string {
 		return "< 1 MB"
 	}
 	return size(float64(b))
+}
+
+// speed leaves out small amounts, which mostly measure the wait for the server.
+func speed(bytes uint64, ms float64) string {
+	if ms <= 0 || bytes < 1<<20 {
+		return "–"
+	}
+	return size(float64(bytes)/(ms/1000)) + "/s"
 }
 
 func size(b float64) string {
