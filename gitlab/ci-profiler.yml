@@ -22,7 +22,7 @@ spec:
 .ci-profiler:
   services:
     # First, so that it sees the other services start.
-    - name: ghcr.io/brennerm/ci-profiler:v1.0.0-beta.3
+    - name: ghcr.io/brennerm/ci-profiler:v1.0.0-beta.4
       command: [gitlab, "-artifact=$[[ inputs.artifact ]]"]
       variables:
         CI_PROFILER_OTLP_ENDPOINT: "$[[ inputs.otlp-endpoint ]]"
