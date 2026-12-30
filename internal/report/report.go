@@ -683,7 +683,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 	if end-all[0].start < 7500 { // Mermaid then draws several lines per second
 		axis += ".%L"
 	}
-	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded, from 1 MB.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
+	p("\n### Timeline\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
 	last := -1
 	for _, x := range all {
 		if x.step != last {
@@ -706,7 +706,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		}
 		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail+x.note, x.tags, x.start, x.end)
 	}
-	p("```")
+	p("```\n\n<sub>Red, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded, from 1 MB.</sub>")
 }
 
 func cell(s string) string {
