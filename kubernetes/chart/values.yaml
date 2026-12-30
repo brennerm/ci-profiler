@@ -5,6 +5,8 @@
 # without an output, the agent only logs a warning and doesn't record:
 #   CI_PROFILER_OUT: /var/lib/ci-profiler                files on the node, no other path is kept
 #   OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318   OpenTelemetry
+# CI_PROFILER_LOG_LEVEL sets the least important messages to log: debug, info (default), warn or error.
+# CI_PROFILER_LOG_JSON: "true" logs one JSON object per line. The quotes are needed.
 # Tokens don't belong here, but in a secret with the name of the Helm release:
 #   token          may read Actions, only for private repositories on GitHub
 #   otlp-headers   such as Authorization=Bearer%20TOKEN

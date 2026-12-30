@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/netip"
 	"os"
@@ -328,7 +329,7 @@ func (r *recorder) attach() error {
 		l, err = link.AttachCgroup(link.CgroupOptions{Path: fmt.Sprintf("/proc/self/fd/%d", cgroup.Fd()), Attach: ebpf.AttachCGroupInetIngress, Program: r.objs.OnIngress})
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "no host names, attach cgroup_skb:", err)
+		slog.Warn("no host names, because cgroup_skb couldn't be attached", "err", err)
 	} else {
 		r.links = append(r.links, l)
 	}

@@ -3,7 +3,7 @@ package collect
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"os"
 	"regexp"
 	"strconv"
@@ -165,7 +165,7 @@ func (r *recorder) finishJob(j *job, end uint64) {
 	if j.helper == "" {
 		// Such as a pod that couldn't start, which the runner may replace, or one
 		// with FF_USE_LEGACY_KUBERNETES_EXECUTION_STRATEGY.
-		log.Printf("job %s: its containers ended without a known stage, so they get no report", job)
+		slog.Warn("containers ended without a known stage, so they get no report", "job", job)
 		delete(r.gitlab, id)
 		return
 	}

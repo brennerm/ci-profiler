@@ -7,7 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -32,7 +32,9 @@ func gitlab(args []string) error {
 	fs := flag.NewFlagSet("gitlab", flag.ExitOnError)
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
 	artifact := fs.Bool("artifact", true, "hand the report to the job, for its artifacts")
-	_ = fs.Parse(args)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
 	if err := collect.CheckInterval(*interval); err != nil {
 		return err
 	}
@@ -86,7 +88,7 @@ func gitlab(args []string) error {
 				c.Close()
 			}
 		}()
-		log.Println("recording job", id)
+		slog.Info("recording", "job", id)
 		go func() {
 			asked := filepath.Join(dir, "finish-"+id)
 			for {

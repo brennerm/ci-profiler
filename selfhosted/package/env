@@ -5,3 +5,8 @@
 
 # For the step names of private repositories: a token that may read Actions.
 #GITHUB_TOKEN=
+
+# Least important messages to log: debug, info, warn or error.
+#CI_PROFILER_LOG_LEVEL=info
+# One JSON object per line instead of text.
+#CI_PROFILER_LOG_JSON=true

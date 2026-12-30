@@ -37,6 +37,7 @@ nodeSelector: # runner nodes only
 
 - [`values.yaml`](../kubernetes/chart/values.yaml) has all settings. Tokens belong in the secret, which has the same name as the Helm release.
 - After changing the secret, run `kubectl -n ci-profiler rollout restart ds/ci-profiler`. Changed values don't need that.
+- `CI_PROFILER_LOG_LEVEL` in `env` sets the least important messages in the agent's log: `debug`, `info` (default), `warn` or `error`. `CI_PROFILER_LOG_JSON: "true"` logs one JSON object per line.
 - It tolerates all taints by default, so it also runs on nodes that are reserved for runners.
 - [Files](outputs.md#files) stay on the node that ran the job.
 - Nodes must be real or virtual machines. In kind, or k3s in a container, the agent can't look up the process IDs that eBPF reports.
