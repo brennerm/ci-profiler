@@ -345,9 +345,11 @@ func (r *Report) Markdown() string {
 	if r.JobName != "" {
 		title += ": " + cell(r.JobName)
 	}
-	p("## %s\n", title)
+	p("## %s", title)
+	r.warnings(p)
+	r.timeline(p)
 
-	p("### Steps\n")
+	p("\n<details><summary>Steps</summary>\n")
 	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Waiting for disk | Network | Idle / other | Downloaded | Active rate | Disk read | Disk written | Peak memory |", rec.CPUs)
 	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
 	for _, s := range r.Steps {
@@ -371,6 +373,7 @@ func (r *Report) Markdown() string {
 			size(float64(s.Stat.DiskRead)), size(float64(s.Stat.DiskWritten)), memSize(s.Mem))
 	}
 	r.memory(p)
+	p("\n</details>")
 
 	type row struct {
 		step string
@@ -386,7 +389,7 @@ func (r *Report) Markdown() string {
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
 	if len(rows) > 0 {
-		p("\n### Longest commands\n\nEach includes everything it started.\n")
+		p("\n<details><summary>Longest commands</summary>\n\nEach includes everything it started.\n")
 		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory | Package cache |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")
 		for _, x := range rows[:min(15, len(rows))] {
 			cache := cmp.Or(x.c.Cache, "–")
@@ -397,10 +400,11 @@ func (r *Report) Markdown() string {
 				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6),
 				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem), cache)
 		}
+		p("\n</details>")
 	}
 
 	if len(r.Downloads) > 0 {
-		p("\n### Downloads\n")
+		p("\n<details><summary>Downloads</summary>\n")
 		p("| Size | From | Process | Command | Step |\n|--:|---|---|---|---|")
 		for _, d := range r.Downloads[:min(15, len(r.Downloads))] {
 			cmd := "–"
@@ -409,9 +413,9 @@ func (r *Report) Markdown() string {
 			}
 			p("| %s | %s | `%s` | %s | %s |", size(float64(d.RX)), cell(d.Host), d.Process, cmd, cell(d.Step))
 		}
+		p("\n</details>")
 	}
 	r.pulls(p)
-	r.timeline(p)
 
 	p("\n<details><summary>Data quality</summary>\n")
 	if rec.Daemon {
@@ -436,9 +440,6 @@ func (r *Report) Markdown() string {
 	for _, l := range r.excess() {
 		p("- **Uncertain:** %s", l)
 	}
-	if l := rec.Lost; l != (model.Lost{}) {
-		p("- **Incomplete:** lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
-	}
 	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
 	p("- Downloads and uploads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
 	p("- Disk reads don't include what was already in memory. Writes count when a program makes them, and reach the disk later or, for deleted files, never.")
@@ -447,7 +448,7 @@ func (r *Report) Markdown() string {
 	return b.String()
 }
 
-// memory says how full the machine was, and what the kernel killed.
+// memory says how full the machine was, and how busy its disks.
 func (r *Report) memory(p func(string, ...any)) {
 	rec := r.Recording
 	m := rec.Memory
@@ -458,7 +459,15 @@ func (r *Report) memory(p func(string, ...any)) {
 	if d := rec.Disk; len(d.Samples) > 0 && rec.Duration > 0 {
 		p("Its disks read %s and wrote %s in %d operations, and were busy %.0f%% of the time.", size(float64(d.Read)), size(float64(d.Written)), d.Ops, min(100, 100*d.Busy/rec.Duration))
 	}
-	if float64(m.Peak) > 0.9*float64(m.Total) {
+}
+
+// warnings are always visible, unlike the sections with the details.
+func (r *Report) warnings(p func(string, ...any)) {
+	rec := r.Recording
+	if l := rec.Lost; l != (model.Lost{}) {
+		p("\n> [!WARNING]\n> This profile is incomplete: it lost %d events, %d process, %d connection and %d step records.", l.Events, l.Procs, l.Conns, l.Tags)
+	}
+	if m := rec.Memory; float64(m.Peak) > 0.9*float64(m.Total) {
 		p("\n> [!WARNING]\n> Memory was nearly full, which can slow down a job or get processes killed.")
 	}
 	for _, k := range rec.OOMKills {
@@ -490,7 +499,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 	}
 	l := append([]model.Pull(nil), rec.Pulls...)
 	sort.SliceStable(l, func(i, j int) bool { return l[i].End-l[i].Start > l[j].End-l[j].Start })
-	p("\n### Image pulls\n")
+	p("\n<details><summary>Image pulls</summary>\n")
 	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size | Cache |\n|---|---|--:|--:|--:|--:|---|--:|---|")
 	for _, x := range l[:min(15, len(l))] {
 		find, down, unpack, bytes := dur(x.End-x.Start), "–", "–", "–"
@@ -533,6 +542,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 		}
 		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes, cache)
 	}
+	p("\n</details>")
 }
 
 // excess compares what Docker received for a command with the sizes of the
@@ -673,7 +683,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 	if end-all[0].start < 7500 { // Mermaid then draws several lines per second
 		axis += ".%L"
 	}
-	p("\n### Timeline\n\nRed, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded, from 1 MB.\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
+	p("\n### Timeline\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
 	last := -1
 	for _, x := range all {
 		if x.step != last {
@@ -696,7 +706,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 		}
 		p("    %s (%s) :%s%.0f, %.0f", clean(x.name), detail+x.note, x.tags, x.start, x.end)
 	}
-	p("```")
+	p("```\n\n<sub>Red, or a red border, means that it failed or was killed. ↓ is what it downloaded, ↑ what it uploaded.</sub>")
 }
 
 func cell(s string) string {
