@@ -45,7 +45,7 @@ type Proc struct {
 	Running bool    `json:"running,omitempty"`
 	Exit    int     `json:"exit"`
 	Stat    Stat    `json:"stat"`
-	// Peak memory in bytes without files: its own, and at one time together with
+	// Peak memory in bytes, with swap and without files: its own, and at one time together with
 	// everything it started. Pages shared after a fork count for each process.
 	Mem     uint64 `json:"mem_peak"`
 	TreeMem uint64 `json:"tree_mem_peak"`
@@ -77,7 +77,9 @@ const SliceMem = 4 // the only one that isn't an amount per interval
 type Memory struct {
 	Total   uint64      `json:"total"`
 	Peak    uint64      `json:"peak"`
-	Samples [][2]uint64 `json:"samples"` // milliseconds since the start, bytes used
+	SwapIn  uint64      `json:"swap_in,omitempty"`  // bytes read back from swap during the job
+	SwapOut uint64      `json:"swap_out,omitempty"` // bytes moved there
+	Samples [][2]uint64 `json:"samples"`            // milliseconds since the start, bytes used
 }
 
 // Disk is what the whole machine's physical disks did, including for containers.

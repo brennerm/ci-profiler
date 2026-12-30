@@ -572,11 +572,11 @@ int BPF_PROG(on_exit, struct task_struct *p)
 		n_ = BPF_CORE_READ(old_, rss_stat.count[kind].counter); \
 	n_ > 0 ? (__u64)n_ : 0; })
 
-/* Memory a process needs for itself: not files, which the kernel can drop and
- * which processes share. */
+/* Memory a process needs for itself, also if it was moved to swap: not files,
+ * which the kernel can drop and which processes share. */
 static __always_inline __u64 own_pages(struct mm_struct *mm)
 {
-	return PAGES(mm, MM_ANONPAGES) + PAGES(mm, MM_SHMEMPAGES);
+	return PAGES(mm, MM_ANONPAGES) + PAGES(mm, MM_SHMEMPAGES) + PAGES(mm, MM_SWAPENTS);
 }
 
 /* The last place in an exit where the process still has its memory. */

@@ -105,6 +105,13 @@ func TestMachineMemory(t *testing.T) {
 	}
 }
 
+func TestSwapped(t *testing.T) {
+	page := uint64(os.Getpagesize())
+	if got := swapped([]byte("pgpgin 5\npswpin 2\npswpout 3\npswpout_zero 9\n")); got != [2]uint64{2 * page, 3 * page} {
+		t.Errorf("got %d", got)
+	}
+}
+
 func TestProcFile(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "f")
 	p := procFile{name: name}

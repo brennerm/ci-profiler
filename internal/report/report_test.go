@@ -87,6 +87,18 @@ func TestBuild(t *testing.T) {
 	}
 }
 
+func TestSwapWarning(t *testing.T) {
+	for _, c := range []struct {
+		in, out       uint64
+		line, warning bool
+	}{{0, 0, false, false}, {0, 5e9, true, false}, {swapLimit - 1, 5e9, true, false}, {swapLimit, 5e9, true, true}} {
+		md := Build(&model.Recording{Memory: model.Memory{Total: 16e9, Peak: 8e9, SwapIn: c.in, SwapOut: c.out}}, nil, "42", "").Markdown()
+		if strings.Contains(md, "to swap and read") != c.line || strings.Contains(md, "back from swap, which slows") != c.warning {
+			t.Errorf("%d read, %d written:\n%s", c.in, c.out, md)
+		}
+	}
+}
+
 func TestInstallsAreLabels(t *testing.T) {
 	for l := range installs {
 		args := strings.Fields(l)
