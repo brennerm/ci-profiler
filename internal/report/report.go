@@ -456,10 +456,17 @@ func (r *Report) memory(p func(string, ...any)) {
 		return // recorded before the profiler could do this
 	}
 	p("\nThe whole machine used up to %s of its %s memory, including containers.", size(float64(m.Peak)), size(float64(m.Total)))
+	if m.SwapIn+m.SwapOut > 0 {
+		p("It moved %s of memory to swap and read %s back.", size(float64(m.SwapOut)), size(float64(m.SwapIn)))
+	}
 	if d := rec.Disk; len(d.Samples) > 0 && rec.Duration > 0 {
 		p("Its disks read %s and wrote %s in %d operations, and were busy %.0f%% of the time.", size(float64(d.Read)), size(float64(d.Written)), d.Ops, min(100, 100*d.Busy/rec.Duration))
 	}
 }
+
+// swapLimit is from how many bytes read back from swap there is a warning. A
+// little is normal, such as when an idle service wakes up.
+const swapLimit = 100e6
 
 // warnings are always visible, unlike the sections with the details.
 func (r *Report) warnings(p func(string, ...any)) {
@@ -469,6 +476,10 @@ func (r *Report) warnings(p func(string, ...any)) {
 	}
 	if m := rec.Memory; float64(m.Peak) > 0.9*float64(m.Total) {
 		p("\n> [!WARNING]\n> Memory was nearly full, which can slow down a job or get processes killed.")
+	}
+	// Not what was moved there: that can be memory nobody needs again.
+	if in := rec.Memory.SwapIn; in >= swapLimit {
+		p("\n> [!WARNING]\n> The machine read %s of memory back from swap, which slows down a job. More memory or fewer things at once can avoid that.", size(float64(in)))
 	}
 	for _, k := range rec.OOMKills {
 		where := "outside the job's steps"

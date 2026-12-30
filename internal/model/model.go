@@ -77,7 +77,9 @@ const SliceMem = 4 // the only one that isn't an amount per interval
 type Memory struct {
 	Total   uint64      `json:"total"`
 	Peak    uint64      `json:"peak"`
-	Samples [][2]uint64 `json:"samples"` // milliseconds since the start, bytes used
+	SwapIn  uint64      `json:"swap_in,omitempty"`  // bytes read back from swap during the job
+	SwapOut uint64      `json:"swap_out,omitempty"` // bytes moved there
+	Samples [][2]uint64 `json:"samples"`            // milliseconds since the start, bytes used
 }
 
 // Disk is what the whole machine's physical disks did, including for containers.

@@ -188,8 +188,9 @@ check("one command's memory", top and 300 <= max(top) < 520, top)
 check("peak of a short process", 150 <= mem["mem-short"] < 170, f"{mem['mem-short']:.0f} MB")
 if swap:
     check("memory in swap counts", 200 <= mem["swap"] < 230, f"{mem['swap']:.0f} MB")
+    check("reading from swap is reported", rec["memory"].get("swap_in", 0) >= 100e6 and "back from swap, which slows down a job" in md, {k: rec["memory"].get(k) for k in ("swap_in", "swap_out")})
 else:
-    print("skip  memory in swap: this machine has too little of it")
+    print("skip  swap: this machine has too little of it")
 check("sleep needs little memory", mem["sleep"] < 20, f"{mem['sleep']:.0f} MB")
 dr, dw = ({k: s[k]["stat"][f] / MB for k in s} for f in ("disk_read", "disk_written"))
 check("bytes read", 300 <= dr["read"] < 312, f"{dr['read']:.1f} MB")

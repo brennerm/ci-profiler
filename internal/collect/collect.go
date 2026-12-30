@@ -71,6 +71,7 @@ type job struct {
 	pulls   []*pull
 	open    map[uint64]*pull    // by socket
 	disks   map[string]diskStat // at the last sample
+	swap0   [2]uint64           // read from and written to swap before the start
 	cpu0    uint64              // the agent's own CPU time at the start
 	procs   []model.Proc
 	byKey   map[bpfPkey]int
@@ -113,7 +114,7 @@ type recorder struct {
 	mem   *link.Iter
 	cpus  *ebpf.Memory // the map of the same name
 
-	meminfo, diskstats procFile
+	meminfo, vmstat, diskstats procFile
 	// Room for the whole map of tags, so that one system call reads it.
 	tagIDs   []uint32
 	tagStats []bpfStat
@@ -181,11 +182,11 @@ func Daemon(ctx context.Context, slice time.Duration, ready func() error, done f
 }
 
 func newRecorder(slice time.Duration) *recorder {
-	return &recorder{slice: slice, meminfo: procFile{name: "/proc/meminfo"}, diskstats: procFile{name: "/proc/diskstats"}, jobs: map[uint32]*job{}, gitlab: map[uint64]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
+	return &recorder{slice: slice, meminfo: procFile{name: "/proc/meminfo"}, vmstat: procFile{name: "/proc/vmstat"}, diskstats: procFile{name: "/proc/diskstats"}, jobs: map[uint32]*job{}, gitlab: map[uint64]*job{}, byTag: map[uint32]*job{}, dns: map[netip.Addr][]dnsName{}}
 }
 
 func (r *recorder) newJob(worker uint32, t0 uint64) *job {
-	j := &job{worker: worker, t0: t0, disks: r.diskStats(), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}, open: map[uint64]*pull{}}
+	j := &job{worker: worker, t0: t0, disks: r.diskStats(), swap0: swapped(r.vmstat.read()), cpu0: ownCPU(), lost0: r.lost(), byKey: map[bpfPkey]int{}, byPID: map[uint32]int{}, open: map[uint64]*pull{}}
 	started := time.Now().Add(-time.Duration(mono() - t0)).UTC()
 	j.rec = model.Recording{Version: 1, CPUs: runtime.NumCPU(), StartedAt: started, SliceMS: float64(r.slice.Milliseconds())}
 	var u unix.Utsname
@@ -352,6 +353,7 @@ func (r *recorder) close() {
 	}
 	r.objs.Close()
 	r.meminfo.close()
+	r.vmstat.close()
 	r.diskstats.close()
 }
 
@@ -708,6 +710,7 @@ func (r *recorder) sample() {
 	// These can take a moment, so read the clock after them, right before the counters.
 	mem := r.memory(mono())
 	total, avail := machineMemory(r.meminfo.read())
+	swap := swapped(r.vmstat.read())
 	disks := r.diskStats()
 	now := mono()
 	running := r.running(now)
@@ -717,6 +720,7 @@ func (r *recorder) sample() {
 		if total > 0 {
 			m := &j.rec.Memory
 			m.Total, m.Peak = total, max(m.Peak, total-avail)
+			m.SwapIn, m.SwapOut = sub(swap[0], j.swap0[0]), sub(swap[1], j.swap0[1])
 			m.Samples = append(m.Samples, [2]uint64{uint64(j.ms(now)), total - avail})
 		}
 		for _, t := range j.tags {
@@ -930,6 +934,21 @@ func machineMemory(b []byte) (total, avail uint64) {
 		total = kb << 10
 	}
 	return 0, 0
+}
+
+// swapped reads from /proc/vmstat how many bytes the machine has read from swap
+// and written to it since it started.
+func swapped(b []byte) (res [2]uint64) {
+	for l := range bytes.Lines(b) {
+		name, n, _ := bytes.Cut(bytes.TrimSpace(l), []byte(" "))
+		for i, want := range [...]string{"pswpin", "pswpout"} {
+			if string(name) == want {
+				pages, _ := strconv.ParseUint(string(n), 10, 64)
+				res[i] = pages * uint64(os.Getpagesize())
+			}
+		}
+	}
+	return res
 }
 
 // finish completes a job's recording and frees what the kernel kept for it.
