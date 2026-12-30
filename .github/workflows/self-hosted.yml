@@ -19,4 +19,4 @@ jobs:
       - uses: ./test/composite
       - uses: ./test/js-action
       - name: Download
-        run: curl -sfo /dev/null "https://speed.cloudflare.com/__down?bytes=50000000"
+        run: curl -sSfo /dev/null -r 0-49999999 https://dl.google.com/go/go1.25.0.linux-amd64.tar.gz

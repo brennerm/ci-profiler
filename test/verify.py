@@ -36,8 +36,8 @@ for r in reports:
     dl = [s for s in r["steps"] if s["name"] == "Download"]
     rx = dl[0]["stat"]["rx"] if dl else 0
     check("downloaded bytes within 3%", SIZE <= rx <= SIZE * 1.03, f"{100 * (rx / SIZE - 1):+.2f}%")
-    box = [d["rx"] for d in r["downloads"] if d["step"] == "Container" and d["process"] == "ssl_client" and "cloudflare" in d["host"]]
-    check("download in a container", len(box) == 1 and 20e6 <= box[0] < 21e6, box)
+    box = [d["rx"] for d in r["downloads"] if d["step"] == "Container" and d["process"] == "ssl_client" and d["host"] == "dl.google.com"]
+    check("download in a container", len(box) == 1 and 20_895_394 <= box[0] < 20_895_394 * 1.03, box)
     pulls = [(steps_of_tag[p["tag"]]["name"], p["image"], p["layers"], p["size"]) for p in rec.get("pulls", []) if p["tag"] in steps_of_tag]
     by_docker = {}
     for d in r["downloads"]:
@@ -49,7 +49,7 @@ for r in reports:
     check("base image of a build", by_docker.get(("Buildx", "buildkitd"), 0) > 3e6, by_docker)
     docker_build = [s["stat"]["cpu_ns"] / 1e9 for s in r["steps"] if s["name"] == "Docker build"]
     check("CPU time of a RUN line", docker_build and docker_build[0] > 0.3, docker_build)
-    check("host name", any(d["host"] == "speed.cloudflare.com" for d in r["downloads"]), [d["host"] for d in r["downloads"]][:5])
+    check("host name", any(d["host"] == "dl.google.com" for d in r["downloads"]), [d["host"] for d in r["downloads"]][:5])
     mem = [s["mem_peak"] / (1 << 20) for s in r["steps"] if s["name"] == "Memory"]
     check("peak memory of a step", mem and 300 <= mem[0] < 330, mem)
     check("machine's memory", rec["memory"]["total"] > rec["memory"]["peak"] > 300 << 20, {k: rec["memory"][k] for k in ("total", "peak")})
