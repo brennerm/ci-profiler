@@ -45,7 +45,7 @@ for j in jobs:
     if names <= set(steps):
         rx, mem = steps["Download"]["stat"]["rx"], steps["Memory"]["mem_peak"] / (1 << 20)
         check("downloaded bytes within 3%", SIZE <= rx <= SIZE * 1.03, rx)
-        check("host names", any("cloudflare" in d["host"] for d in r["downloads"]), sorted({d["host"] for d in r["downloads"]}))
+        check("host names", any(d["host"] == "dl.google.com" for d in r["downloads"]), sorted({d["host"] for d in r["downloads"]}))
         check("memory", 200 <= mem < 230, f"{mem:.0f} MB")
         check("disk writes", 100 <= steps["Disk"]["stat"]["disk_written"] / (1 << 20) < 103)
     check("nothing lost", not any(rec["lost"].values()), rec["lost"])

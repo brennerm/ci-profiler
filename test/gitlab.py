@@ -37,7 +37,7 @@ def service(**inputs):  # as GitLab does it with the template
              "variables": [{"key": k, "value": v} for k, v in re.findall(r'(CI_PROFILER_\w+): "(.*)"', text)]}]
 
 
-DOWNLOAD = "wget -qO /dev/null 'https://speed.cloudflare.com/__down?bytes=1000000'"
+DOWNLOAD = "wget -qO /dev/null https://dl.google.com/go/go1.2.2.src.tar.gz"  # 9.5 MB
 
 
 def job(n):
@@ -115,7 +115,7 @@ def verify(who, n, raw, want, service=None):
     script = steps["step_script"]
     if n == HOSTED:
         # Sometimes a few kB are missing, probably from a read during which the other job's agent stopped.
-        check(f"{who}: host name", any(c["host"] == "speed.cloudflare.com" and c["rx"] >= 0.98e6 for c in rec["conns"]), rec["conns"])
+        check(f"{who}: host name", any(c["host"] == "dl.google.com" and c["rx"] >= 9.4e6 for c in rec["conns"]), rec["conns"])
         # In a container, eBPF needs a newer kernel to list the machine's processes.
         if who.startswith("job") or tuple(map(int, platform.release().split(".")[:2])) >= (6, 7):
             check(f"{who}: memory", script["mem_peak"] > 0 and any(s[4] for t in rec["tags"] for s in t["slices"] or []), script["mem_peak"])

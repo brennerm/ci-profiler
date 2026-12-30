@@ -85,7 +85,7 @@ def run(n, attempt="1"):
     started[n] = time.time()
     return subprocess.Popen([f"{tmp}/Runner.Worker", "-c", f"""
         GITHUB_ACTION=__run {HERE}/burn.sh job{n} 2
-        GITHUB_ACTION=__run_2 bash -c "curl -sfo /dev/null -H 'X: {SECRET}' 'https://speed.cloudflare.com/__down?bytes={n}000000'; python3 -c 'b = b\\"x\\" * ({n} * 100 << 20); import time; time.sleep(0.5)'; dd if=/dev/zero of={tmp}/w{n} bs=1M count={n * 50} status=none; {container} true"
+        GITHUB_ACTION=__run_2 bash -c "curl -sSfo /dev/null -r 0-{n * 1_000_000 - 1} -H 'X: {SECRET}' https://dl.google.com/go/go1.25.0.linux-amd64.tar.gz; python3 -c 'b = b\\"x\\" * ({n} * 100 << 20); import time; time.sleep(0.5)'; dd if=/dev/zero of={tmp}/w{n} bs=1M count={n * 50} status=none; {container} true"
         true"""], env=env)
 
 
