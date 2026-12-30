@@ -41,7 +41,7 @@ func TestCommand(t *testing.T) {
 		{"/usr/bin/node", "node /usr/local/bin/corepack pnpm@10.0.0 install", "pnpm install"},
 		{"/usr/bin/node", "node /usr/local/bin/corepack hunter2 install", "node corepack"},
 		{"/usr/bin/bun", "bun run x.ts hunter2", "bun x.ts"},
-		{"/usr/bin/bun", "bun run hunter2", "bun"},
+		{"/usr/bin/bun", "bun run hunter2", "bun run"},
 		{"/usr/bin/cargo", "cargo +nightly build", "cargo build"},
 		{"/usr/bin/uv", "uv --directory hunter2 --color never sync", "uv sync"},
 		{"/usr/bin/uv", "uv tool uvx hunter2", "uv tool"},
@@ -64,7 +64,13 @@ func TestCommand(t *testing.T) {
 		{"/w/node_modules/.bin/playwright", "/usr/bin/env node /w/node_modules/.bin/playwright install", "playwright install"},
 		{"/usr/bin/aws", "aws --region hunter2 s3 cp x s3://hunter2", "aws s3"},
 		{"/usr/bin/bun", "bun install", "bun install"},
+		{"/usr/bin/bun", "bun hunter2", "bun"},
 		{"/usr/bin/deno", "deno test -A", "deno test"},
+		{"/usr/bin/deno", "deno run -A x.ts hunter2", "deno x.ts"},
+		{"/usr/bin/git", "git clean -ffdx", "git clean"},
+		{"/usr/bin/git", "git remote add origin https://hunter2@h/r", "git remote"},
+		{"/usr/bin/mvn", "mvn clean hunter2", "mvn"},
+		{"/usr/bin/cargo", "cargo nextest run", "cargo nextest"},
 		{"/usr/bin/dotnet", "dotnet hunter2.dll", "dotnet"},
 	} {
 		got, _ := Command(c.file, strings.Fields(c.args))

@@ -11,43 +11,43 @@ import (
 // tools lists the subcommands that may be shown. Anything else is dropped,
 // because an argument can be a secret.
 var tools = map[string]string{
-	"npm":     "ci install i add run test t exec publish pack audit update rebuild cache",
+	"npm":     "ci install i add run test t exec publish pack audit update rebuild cache run-script start clean-install install-test uninstall version config prune dedupe link view login",
 	"npx":     "",
-	"pnpm":    "install i add run test exec dlx fetch update publish",
-	"yarn":    "install add run test dlx build",
-	"pip":     "install download wheel",
-	"apt-get": "install update upgrade dist-upgrade build-dep download",
-	"apt":     "install update upgrade",
-	"git":     "clone fetch pull push checkout submodule lfs ls-remote index-pack gc log status config init",
-	"go":      "build test mod install run generate vet tool",
-	"cargo":   "build test fetch install run clippy check fmt",
-	"docker":  "build buildx compose pull push run login exec",
+	"pnpm":    "install i add run test exec dlx fetch update publish ci build lint start audit rebuild prune store config deploy pack remove",
+	"yarn":    "install add run test dlx build lint start audit config cache pack publish workspace workspaces",
+	"pip":     "install download wheel uninstall check list freeze cache config",
+	"apt-get": "install update upgrade dist-upgrade build-dep download remove purge autoremove clean",
+	"apt":     "install update upgrade remove purge autoremove list",
+	"git":     "clone fetch pull push checkout submodule lfs ls-remote index-pack gc log status config init add commit diff merge rebase reset clean tag switch restore branch remote rev-parse describe show stash apply cherry-pick worktree sparse-checkout ls-files rev-list maintenance version",
+	"go":      "build test mod install run generate vet tool get list fmt fix work env clean version",
+	"cargo":   "build test fetch install run clippy check fmt doc bench publish package update add search tree metadata clean nextest llvm-cov tarpaulin audit deny hack miri binstall",
+	"docker":  "build buildx compose pull push run login exec tag save load image images create start stop rm rmi cp inspect logs wait network volume system manifest bake builder info version",
 	// GitLab Runner's own, in its helper container.
 	"gitlab-runner-helper": "artifacts-downloader artifacts-uploader cache-extractor cache-archiver",
-	"uv":                   "sync pip run lock venv add build export publish python tool",
-	"apk":                  "add update upgrade fetch",
-	"aws":                  "s3 s3api ecr ecs eks lambda cloudformation sts ssm",
-	"bun":                  "install i add ci test build x",
-	"bundle":               "install exec update check config",
-	"composer":             "install update require dump-autoload run-script exec validate audit",
-	"deno":                 "install test cache check compile lint fmt task bench publish",
-	"dnf":                  "install update upgrade download builddep",
-	"docker-compose":       "build pull push up down run exec logs",
-	"dotnet":               "restore build test publish pack run tool format nuget msbuild workload vstest",
-	"flutter":              "build test analyze pub precache doctor",
-	"gem":                  "install build push update",
-	"gradle":               "build test check assemble publish lint assembleDebug assembleRelease bundleRelease testDebugUnitTest",
-	"helm":                 "install upgrade uninstall dependency repo template lint package push pull test",
-	"kubectl":              "apply create delete get wait rollout logs exec port-forward run diff kustomize config set patch describe",
-	"make":                 "all build test check install lint",
-	"mvn":                  "compile test package verify install deploy site validate",
-	"pipenv":               "install sync run lock",
-	"playwright":           "install install-deps test",
-	"poetry":               "install run build publish lock add update check",
-	"pre-commit":           "run install install-hooks autoupdate",
-	"rustup":               "toolchain target component update show default install",
-	"terraform":            "init plan apply destroy validate fmt import test",
-	"turbo":                "run build",
+	"uv":                   "sync pip run lock venv add build export publish python tool remove tree cache init format check version",
+	"apk":                  "add update upgrade fetch del",
+	"aws":                  "s3 s3api ecr ecs eks lambda cloudformation sts ssm configure cloudfront ec2 ecr-public iam rds secretsmanager codeartifact codedeploy elasticbeanstalk",
+	"bun":                  "install i add ci test build x run remove update audit publish pm",
+	"bundle":               "install exec update check config add lock package cache clean",
+	"composer":             "install update require dump-autoload run-script exec validate audit remove config global create-project test lint",
+	"deno":                 "install test cache check compile lint fmt task bench publish run add ci doc coverage info deploy",
+	"dnf":                  "install update upgrade download builddep remove makecache clean config-manager",
+	"docker-compose":       "build pull push up down run exec logs start stop restart rm ps create config wait kill",
+	"dotnet":               "restore build test publish pack run tool format nuget msbuild workload vstest clean add list new ef sln dev-certs",
+	"flutter":              "build test analyze pub precache doctor config clean create drive install gen-l10n upgrade",
+	"gem":                  "install build push update uninstall",
+	"gradle":               "build test check assemble publish lint assembleDebug assembleRelease bundleRelease testDebugUnitTest jar shadowJar bootJar classes testClasses integrationTest javadoc dependencies wrapper installDist publishToMavenLocal publishPlugins spotlessCheck ktlintCheck detekt lintDebug testReleaseUnitTest connectedCheck connectedAndroidTest connectedDebugAndroidTest assembleAndroidTest jacocoTestReport sonar",
+	"helm":                 "install upgrade uninstall dependency repo template lint package push pull test dep registry plugin show get list status rollback unittest",
+	"kubectl":              "apply create delete get wait rollout logs exec port-forward run diff kustomize config set patch describe replace edit label annotate scale top cp explain expose auth cluster-info version",
+	"make":                 "all build test check install lint ci docs format fmt coverage deps generate release dist package setup verify integration e2e",
+	"mvn":                  "compile test package verify install deploy site validate integration-test test-compile prepare-package process-resources generate-sources dependency:go-offline dependency:resolve dependency:tree versions:set spotless:check checkstyle:check sonar:sonar",
+	"pipenv":               "install sync run lock update check graph requirements",
+	"playwright":           "install install-deps test merge-reports show-report uninstall",
+	"poetry":               "install run build publish lock add update check sync config version export self env remove show",
+	"pre-commit":           "run install install-hooks autoupdate gc clean try-repo validate-config",
+	"rustup":               "toolchain target component update show default install override run set self uninstall",
+	"terraform":            "init plan apply destroy validate fmt import test output workspace show providers state version refresh",
+	"turbo":                "run build test lint prune",
 }
 
 // Options that only take a separate value with this tool.
@@ -96,10 +96,9 @@ func Command(file string, args []string) (string, bool) {
 		}
 	}
 	if interpreters.MatchString(name) {
-		if label, ok := tool(name, rest); ok && label != name { // bun install
-			return label, true
-		}
-		return interpreted(name, rest)
+		if label, ok := interpreted(name, rest); label != name {
+			return label, ok
+		} // otherwise it may be bun install
 	}
 	return tool(name, rest)
 }
@@ -174,8 +173,8 @@ func tool(name string, args []string) (string, bool) {
 			i++
 			continue
 		}
-		// cargo +nightly build, mvn clean install
-		if strings.HasPrefix(a, "-") || a == "clean" || name == "cargo" && strings.HasPrefix(a, "+") {
+		// cargo +nightly build
+		if strings.HasPrefix(a, "-") || name == "cargo" && strings.HasPrefix(a, "+") {
 			continue
 		}
 		for _, s := range strings.Fields(subs) {
@@ -184,7 +183,9 @@ func tool(name string, args []string) (string, bool) {
 				return name + " " + a, a != "run" || name != "poetry" && name != "pipenv"
 			}
 		}
-		break
+		if a != "clean" { // mvn clean install
+			break
+		}
 	}
 	return name, true
 }
