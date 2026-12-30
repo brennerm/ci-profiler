@@ -349,7 +349,7 @@ func (r *Report) Markdown() string {
 	r.warnings(p)
 	r.timeline(p)
 
-	p("\n<details><summary>Steps</summary>\n")
+	p("\n<details><summary>Details</summary>\n\n### Steps\n")
 	p("| Step | Time | Avg. cores (of %d) | Busy | Waiting for CPU | Waiting for disk | Network | Idle / other | Downloaded | Active rate | Disk read | Disk written | Peak memory |", rec.CPUs)
 	p("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
 	for _, s := range r.Steps {
@@ -373,7 +373,6 @@ func (r *Report) Markdown() string {
 			size(float64(s.Stat.DiskRead)), size(float64(s.Stat.DiskWritten)), memSize(s.Mem))
 	}
 	r.memory(p)
-	p("\n</details>")
 
 	type row struct {
 		step string
@@ -389,7 +388,7 @@ func (r *Report) Markdown() string {
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
 	if len(rows) > 0 {
-		p("\n<details><summary>Longest commands</summary>\n\nEach includes everything it started.\n")
+		p("\n### Longest commands\n\nEach includes everything it started.\n")
 		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory | Package cache |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")
 		for _, x := range rows[:min(15, len(rows))] {
 			cache := cmp.Or(x.c.Cache, "–")
@@ -400,11 +399,10 @@ func (r *Report) Markdown() string {
 				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6),
 				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem), cache)
 		}
-		p("\n</details>")
 	}
 
 	if len(r.Downloads) > 0 {
-		p("\n<details><summary>Downloads</summary>\n")
+		p("\n### Downloads\n")
 		p("| Size | From | Process | Command | Step |\n|--:|---|---|---|---|")
 		for _, d := range r.Downloads[:min(15, len(r.Downloads))] {
 			cmd := "–"
@@ -413,11 +411,10 @@ func (r *Report) Markdown() string {
 			}
 			p("| %s | %s | `%s` | %s | %s |", size(float64(d.RX)), cell(d.Host), d.Process, cmd, cell(d.Step))
 		}
-		p("\n</details>")
 	}
 	r.pulls(p)
 
-	p("\n<details><summary>Data quality</summary>\n")
+	p("\n### Data quality\n")
 	if rec.Daemon {
 		p("- Meanwhile, everything else on the machine used %s of CPU. That includes Docker's services and the runner itself.", dur(float64(rec.Untagged.CPU)/1e6))
 	} else {
@@ -468,7 +465,7 @@ func (r *Report) memory(p func(string, ...any)) {
 // little is normal, such as when an idle service wakes up.
 const swapLimit = 100e6
 
-// warnings are always visible, unlike the sections with the details.
+// warnings are always visible, unlike the details.
 func (r *Report) warnings(p func(string, ...any)) {
 	rec := r.Recording
 	if l := rec.Lost; l != (model.Lost{}) {
@@ -510,7 +507,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 	}
 	l := append([]model.Pull(nil), rec.Pulls...)
 	sort.SliceStable(l, func(i, j int) bool { return l[i].End-l[i].Start > l[j].End-l[j].Start })
-	p("\n<details><summary>Image pulls</summary>\n")
+	p("\n### Image pulls\n")
 	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size | Cache |\n|---|---|--:|--:|--:|--:|---|--:|---|")
 	for _, x := range l[:min(15, len(l))] {
 		find, down, unpack, bytes := dur(x.End-x.Start), "–", "–", "–"
@@ -553,7 +550,6 @@ func (r *Report) pulls(p func(string, ...any)) {
 		}
 		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes, cache)
 	}
-	p("\n</details>")
 }
 
 // excess compares what Docker received for a command with the sizes of the
@@ -694,7 +690,7 @@ func (r *Report) timeline(p func(string, ...any)) {
 	if end-all[0].start < 7500 { // Mermaid then draws several lines per second
 		axis += ".%L"
 	}
-	p("\n### Timeline\n\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
+	p("\n```mermaid\n%%%%{init: {\"gantt\": {\"leftPadding\": %d}}}%%%%\ngantt\n    dateFormat x\n    axisFormat %s", pad, axis)
 	last := -1
 	for _, x := range all {
 		if x.step != last {
