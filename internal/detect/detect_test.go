@@ -44,6 +44,8 @@ func TestCommand(t *testing.T) {
 		{"/usr/bin/bun", "bun run hunter2", "bun"},
 		{"/usr/bin/cargo", "cargo +nightly build", "cargo build"},
 		{"/usr/bin/uv", "uv --directory hunter2 --color never sync", "uv sync"},
+		{"/usr/bin/uv", "uv tool uvx hunter2", "uv tool"},
+		{"/usr/bin/uv", "uv publish --token hunter2", "uv publish"},
 		{"/usr/lib/git-core/git-remote-https", "git-remote-https origin https://u:tok@h/r", "git-remote-https"},
 		{"/usr/bin/git", "git -c http.extraheader=AUTH fetch origin", "git fetch"},
 		{"/usr/bin/git", "git hunter2", "git"},

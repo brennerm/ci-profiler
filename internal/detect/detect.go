@@ -24,7 +24,7 @@ var tools = map[string]string{
 	"docker":  "build buildx compose pull push run login exec",
 	// GitLab Runner's own, in its helper container.
 	"gitlab-runner-helper": "artifacts-downloader artifacts-uploader cache-extractor cache-archiver",
-	"uv":                   "sync pip run lock venv",
+	"uv":                   "sync pip run lock venv add build export publish python tool",
 	"apk":                  "add update upgrade fetch",
 	"aws":                  "s3 s3api ecr ecs eks lambda cloudformation sts ssm",
 	"bun":                  "install i add ci test build x",
