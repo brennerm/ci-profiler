@@ -4,6 +4,7 @@ package detect
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -24,6 +25,41 @@ var tools = map[string]string{
 	// GitLab Runner's own, in its helper container.
 	"gitlab-runner-helper": "artifacts-downloader artifacts-uploader cache-extractor cache-archiver",
 	"uv":                   "sync pip run lock venv",
+	"apk":                  "add update upgrade fetch",
+	"aws":                  "s3 s3api ecr ecs eks lambda cloudformation sts ssm",
+	"bun":                  "install i add ci test build x",
+	"bundle":               "install exec update check config",
+	"composer":             "install update require dump-autoload run-script exec validate audit",
+	"deno":                 "install test cache check compile lint fmt task bench publish",
+	"dnf":                  "install update upgrade download builddep",
+	"docker-compose":       "build pull push up down run exec logs",
+	"dotnet":               "restore build test publish pack run tool format nuget msbuild workload vstest",
+	"flutter":              "build test analyze pub precache doctor",
+	"gem":                  "install build push update",
+	"gradle":               "build test check assemble publish lint assembleDebug assembleRelease bundleRelease testDebugUnitTest",
+	"helm":                 "install upgrade uninstall dependency repo template lint package push pull test",
+	"kubectl":              "apply create delete get wait rollout logs exec port-forward run diff kustomize config set patch describe",
+	"make":                 "all build test check install lint",
+	"mvn":                  "compile test package verify install deploy site validate",
+	"pipenv":               "install sync run lock",
+	"playwright":           "install install-deps test",
+	"poetry":               "install run build publish lock add update check",
+	"pre-commit":           "run install install-hooks autoupdate",
+	"rustup":               "toolchain target component update show default install",
+	"terraform":            "init plan apply destroy validate fmt import test",
+	"turbo":                "run build",
+}
+
+// Options that only take a separate value with this tool.
+var toolValueOpts = map[string]string{
+	"aws":            "--region --profile --output --endpoint-url",
+	"composer":       "-d --working-dir",
+	"docker-compose": "-f --file -p --project-name --profile --env-file",
+	"gradle":         "-x --exclude-task -p --project-dir -b",
+	"helm":           "-n --namespace --kubeconfig",
+	"kubectl":        "-n --namespace --kubeconfig",
+	"make":           "-f",
+	"mvn":            "-f -s -pl -T -P",
 }
 
 // Options that take a separate value, which must not be read as a subcommand.
@@ -60,6 +96,9 @@ func Command(file string, args []string) (string, bool) {
 		}
 	}
 	if interpreters.MatchString(name) {
+		if label, ok := tool(name, rest); ok && label != name { // bun install
+			return label, true
+		}
 		return interpreted(name, rest)
 	}
 	return tool(name, rest)
@@ -119,6 +158,9 @@ func tool(name string, args []string) (string, bool) {
 	if pipName.MatchString(name) {
 		name = "pip"
 	}
+	if name == "mvnw" || name == "gradlew" {
+		name = strings.TrimSuffix(name, "w")
+	}
 	if h, ok := strings.CutPrefix(name, "git-remote-"); ok {
 		return "git-remote-" + clean(h), true
 	}
@@ -128,17 +170,18 @@ func tool(name string, args []string) (string, bool) {
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if valueOpts[a] {
+		if valueOpts[a] || slices.Contains(strings.Fields(toolValueOpts[name]), a) {
 			i++
 			continue
 		}
-		// cargo +nightly build
-		if strings.HasPrefix(a, "-") || name == "cargo" && strings.HasPrefix(a, "+") {
+		// cargo +nightly build, mvn clean install
+		if strings.HasPrefix(a, "-") || a == "clean" || name == "cargo" && strings.HasPrefix(a, "+") {
 			continue
 		}
 		for _, s := range strings.Fields(subs) {
 			if a == s {
-				return name + " " + a, true
+				// These turn into the program they run, whose own label says more.
+				return name + " " + a, a != "run" || name != "poetry" && name != "pipenv"
 			}
 		}
 		break

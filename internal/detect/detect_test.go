@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+// A recognised tool keeps its label when the process turns into another program.
+func TestTool(t *testing.T) {
+	for args, want := range map[string]bool{
+		"cargo run": true, "bundle exec rspec": true, "mvn hunter2": true, "bun install": true,
+		"poetry install": true, "poetry run pytest": false, "pipenv run pytest": false, "pytest": false,
+	} {
+		f := strings.Fields(args)
+		if _, got := Command("/usr/bin/"+f[0], f); got != want {
+			t.Errorf("%q: got %v, want %v", args, got, want)
+		}
+	}
+}
+
 func TestCommand(t *testing.T) {
 	for _, c := range []struct{ file, args, want string }{
 		{"/usr/local/bin/node", "node /usr/local/bin/npm ci", "npm ci"},
@@ -39,6 +52,18 @@ func TestCommand(t *testing.T) {
 		{"/usr/bin/bash", "bash -c curl", "bash"},
 		{"/usr/bin/curl", "curl -H Authorization:hunter2 https://x", "curl"},
 		{"/usr/bin/docker", "docker login -p hunter2", "docker login"},
+		{"/usr/bin/make", "make -C hunter2 -f hunter2 test KEY=hunter2", "make test"},
+		{"/usr/bin/make", "make hunter2", "make"},
+		{"/usr/bin/mvn", "/bin/sh /usr/bin/mvn -B -s hunter2 clean install", "mvn install"},
+		{"./gradlew", "/bin/sh ./gradlew clean -x test build", "gradle build"},
+		{"/usr/bin/kubectl", "kubectl -n hunter2 apply -f x", "kubectl apply"},
+		{"/usr/bin/docker-compose", "docker-compose -f x.yml up -d", "docker-compose up"},
+		{"/usr/bin/composer", "/usr/bin/env php /usr/bin/composer -n install", "composer install"},
+		{"/w/node_modules/.bin/playwright", "/usr/bin/env node /w/node_modules/.bin/playwright install", "playwright install"},
+		{"/usr/bin/aws", "aws --region hunter2 s3 cp x s3://hunter2", "aws s3"},
+		{"/usr/bin/bun", "bun install", "bun install"},
+		{"/usr/bin/deno", "deno test -A", "deno test"},
+		{"/usr/bin/dotnet", "dotnet hunter2.dll", "dotnet"},
 	} {
 		got, _ := Command(c.file, strings.Fields(c.args))
 		if got != c.want {
