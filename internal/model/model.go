@@ -45,7 +45,7 @@ type Proc struct {
 	Running bool    `json:"running,omitempty"`
 	Exit    int     `json:"exit"`
 	Stat    Stat    `json:"stat"`
-	// Peak memory in bytes without files: its own, and at one time together with
+	// Peak memory in bytes, with swap and without files: its own, and at one time together with
 	// everything it started. Pages shared after a fork count for each process.
 	Mem     uint64 `json:"mem_peak"`
 	TreeMem uint64 `json:"tree_mem_peak"`

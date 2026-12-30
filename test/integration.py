@@ -129,6 +129,11 @@ open(f"{cg}/memory.max", "w").write(str(100 * MB))
 if os.path.exists(f"{cg}/memory.swap.max"):
     open(f"{cg}/memory.swap.max", "w").write("0")
 step("oom", f"(echo $BASHPID > {cg}/cgroup.procs; exec {hold(300)}) || true")
+# Needs 200 MB but may only keep 100 in memory, then reads all of it again.
+swap = os.path.exists(f"{cg}/memory.swap.max") and int(next(l for l in open("/proc/meminfo") if l.startswith("SwapFree:")).split()[1]) >> 10 > 300
+if swap:
+    open(f"{cg}/memory.swap.max", "w").write("max")
+    step("swap", f"echo $BASHPID > {cg}/cgroup.procs; exec python3 -c 'import time; b = b\"x\" * (200 << 20); time.sleep(1); b.count(b\"y\")'")
 os.rmdir(cg)
 
 agent.send_signal(signal.SIGTERM)
@@ -151,7 +156,7 @@ s = {x["key"]: x for x in rep["steps"]}
 wall = lambda k: s[k]["end_ms"] - s[k]["start_ms"]
 share = lambda k, f: s[k]["time"][f] / wall(k)
 
-check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "cached", "threads", "curl", "short", "npm", "npm-warm", "server", "client", "mem", "mem-short", "oom"], list(s))
+check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "cached", "threads", "curl", "short", "npm", "npm-warm", "server", "client", "mem", "mem-short", "oom"] + ["swap"] * swap, list(s))
 busy, cores = share("cpu", "cpu_ms"), s["cpu"]["avg_cores"]
 check("cpu step is busy", busy > 0.9 and 0.85 < cores < 1.1, f"{busy:.0%} of the time, {cores:.2f} cores")
 check("sleep step is idle", share("sleep", "idle_ms") > 0.95)
@@ -181,6 +186,10 @@ check("two processes' memory adds up", 500 <= mem["mem"] < 530, f"{mem['mem']:.0
 top = [c["mem_peak"] / MB for c in s["mem"]["commands"]]
 check("one command's memory", top and 300 <= max(top) < 520, top)
 check("peak of a short process", 150 <= mem["mem-short"] < 170, f"{mem['mem-short']:.0f} MB")
+if swap:
+    check("memory in swap counts", 200 <= mem["swap"] < 230, f"{mem['swap']:.0f} MB")
+else:
+    print("skip  memory in swap: this machine has too little of it")
 check("sleep needs little memory", mem["sleep"] < 20, f"{mem['sleep']:.0f} MB")
 dr, dw = ({k: s[k]["stat"][f] / MB for k in s} for f in ("disk_read", "disk_written"))
 check("bytes read", 300 <= dr["read"] < 312, f"{dr['read']:.1f} MB")

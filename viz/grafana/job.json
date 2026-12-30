@@ -589,7 +589,7 @@
     {
       "type": "timeseries",
       "title": "Memory",
-      "description": "Per step: what its processes hold themselves, without files. The line is the whole machine, including containers.",
+      "description": "Per step: what its processes hold themselves, in memory or in swap, without files. The line is the whole machine, including containers.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

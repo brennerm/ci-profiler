@@ -443,7 +443,7 @@ func (r *Report) Markdown() string {
 	p("- Each %.0f ms of a step gets one label for what mostly happened in it, so the percentages are estimates.", rec.SliceMS)
 	p("- Downloads and uploads count TCP data including TLS and HTTP overhead, without local connections and HTTP/3.")
 	p("- Disk reads don't include what was already in memory. Writes count when a program makes them, and reach the disk later or, for deleted files, never.")
-	p("- Memory of steps and commands is what processes hold themselves, without files. Pages that forked processes share count for each of them.")
+	p("- Memory of steps and commands is what processes hold themselves, in memory or in swap, without files. Pages that forked processes share count for each of them.")
 	p("\n</details>")
 	return b.String()
 }
