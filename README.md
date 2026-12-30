@@ -89,7 +89,7 @@ Versions in between should work if the next older one in the table does. ARM64 k
 
 A finished profile only goes where you configure it. You can use one or several of these:
 
-- **Job summary:** the timeline, and tables in collapsed sections, on the page of the GitHub Actions run. On by default in the GitHub Action, and only available there.
+- **Job summary:** the timeline, and tables in a collapsed section, on the page of the GitHub Actions run. On by default in the GitHub Action, and only available there.
 - **Artifact:** the full report, attached to the job. For the GitHub Action and the GitLab service container.
 - **[Files](docs/outputs.md#files):** one directory per job with the full report and the summary, on the machine or Kubernetes node. For the systemd service and the DaemonSet.
 - **[OpenTelemetry](docs/outputs.md#opentelemetry):** a trace and metrics of each job, for Grafana and other backends.

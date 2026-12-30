@@ -79,7 +79,7 @@ func TestBuild(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}
 	}
-	top, _, _ := strings.Cut(md, "### Timeline")
+	top, _, _ := strings.Cut(md, "```mermaid")
 	for _, want := range []string{"Memory was nearly full", "killed `npm ci` in", "killed `java` outside", "lost 0 events, 3 process"} {
 		if !strings.Contains(top, want) {
 			t.Errorf("missing %q above the timeline in:\n%s", want, md)
