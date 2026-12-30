@@ -65,10 +65,10 @@ function outputs() {
 
 // action/release.json
 var release_default = {
-  version: "v1.0.0-beta.2",
+  version: "v1.0.0-beta.3",
   sha256: {
-    amd64: "a4ab1cf48b8c4577f3d181b5482f02a608646ae5af83cbcc2bb0da90f41ba598",
-    arm64: "71d61cc3ad450b279fa1038736a1436e15df85dfd56ee0c65781daf52e6d8b0f"
+    amd64: "4773b3c57a60609f801d755bcf63a09fea156f919ddf974016470f259e40de87",
+    arm64: "ca7d5b3f466f7e8f7f985b65d038fadf3711e9d0b5f878447141b0a086bdc4d4"
   }
 };
 

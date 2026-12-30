@@ -4,5 +4,5 @@ description: Profiles the jobs of GitHub Actions runners, also with Actions Runn
 type: application
 sources: [https://github.com/brennerm/ci-profiler]
 # Releases set both.
-version: 1.0.0-beta.2
-appVersion: v1.0.0-beta.2
+version: 1.0.0-beta.3
+appVersion: v1.0.0-beta.3
