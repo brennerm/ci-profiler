@@ -63,9 +63,9 @@ var installs = map[string]bool{
 }
 
 // shortcut: a cold install of less than this counts as warm, use file opens in the cache if that matters.
-// Some ask the registry about each package even with a full cache, and go over it with many: pip took
+// It is this high because some ask the registry about each package even with a full cache: pip took
 // 114 kB for 95 packages, uv pip 306 kB, and npm install without a lockfile 261 kB for 394.
-const warmLimit = 100_000
+const warmLimit = 500_000
 
 type Download struct {
 	Step    string `json:"step"`
