@@ -1,6 +1,7 @@
 import { DefaultArtifactClient } from '@actions/artifact';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { dir, file, guard, input, outputs, read, sleep, upToDate, warn } from './common.js';
 
 /** Steps come from the API with a delay, so wait until it knows that this post step has started. */
@@ -40,7 +41,7 @@ guard(async () => {
 	}
 
 	// If one output fails, the others still get the profile.
-	const { summary, artifact, otlp } = outputs();
+	const { summary, html, artifact, otlp } = outputs();
 	const report = (extra, env = process.env) => execFileSync(agent, [...args, ...extra], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 	const reason = (e) => e.stderr?.toString().trim() || e.message;
 	if (summary) {
@@ -49,6 +50,15 @@ guard(async () => {
 			fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, read('summary.md'));
 		} catch (e) {
 			warn(`The job summary couldn't be written: ${reason(e)}`);
+		}
+	}
+	if (html) {
+		try {
+			const page = file(`ci-profile-${id}.html`);
+			report(['-html', page]);
+			await new DefaultArtifactClient().uploadArtifact(path.basename(page), [page], dir, { skipArchive: true });
+		} catch (e) {
+			warn(`The web page couldn't be uploaded: ${reason(e)}`);
 		}
 	}
 	if (artifact) {

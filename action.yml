@@ -15,6 +15,9 @@ inputs:
   summary:
     description: "Output: show the profile in the job summary"
     default: 'true'
+  html:
+    description: "Output: upload the summary as a web page, as the artifact ci-profile-JOB_ID.html"
+    default: 'false'
   artifact:
     description: "Output: upload the full report as the artifact ci-profile-JOB_ID"
     default: 'false'

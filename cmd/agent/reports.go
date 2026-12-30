@@ -20,6 +20,8 @@ import (
 // files is a directory with one directory per job.
 type files struct {
 	dir      string
+	full     bool          // report.json and summary.md
+	html     bool          // summary.html
 	maxAge   time.Duration // 0: no limit
 	maxBytes int64         // 0: no limit
 	mu       sync.Mutex    // held while writing, so prune never sees half a report
@@ -38,9 +40,20 @@ const unfinished = ".new-"
 var jobDir = regexp.MustCompile(`^(\d+|unknown-\d{8}-\d{6}\.\d{3}|\.new-\d+)$`)
 
 func (r *files) write(rep *report.Report) error {
-	b, err := json.Marshal(rep)
-	if err != nil {
-		return err
+	content := map[string][]byte{}
+	if r.full {
+		b, err := json.Marshal(rep)
+		if err != nil {
+			return err
+		}
+		content["report.json"], content["summary.md"] = b, []byte(rep.Markdown())
+	}
+	if r.html {
+		b, err := rep.HTML()
+		if err != nil {
+			return err
+		}
+		content["summary.html"] = b
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -50,11 +63,10 @@ func (r *files) write(rep *report.Report) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := writeFile(filepath.Join(tmp, "report.json"), b); err != nil {
-		return err
-	}
-	if err := writeFile(filepath.Join(tmp, "summary.md"), []byte(rep.Markdown())); err != nil {
-		return err
+	for name, b := range content {
+		if err := writeFile(filepath.Join(tmp, name), b); err != nil {
+			return err
+		}
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		return err
@@ -89,7 +101,7 @@ func (r *files) prune() {
 		for _, f := range files {
 			info, err := f.Info()
 			name := strings.TrimSuffix(f.Name(), ".tmp")
-			if err != nil || !info.Mode().IsRegular() || name != "report.json" && name != "summary.md" {
+			if err != nil || !info.Mode().IsRegular() || !slices.Contains([]string{"report.json", "summary.md", "summary.html"}, name) {
 				ours = false // somebody keeps something here
 				break
 			}

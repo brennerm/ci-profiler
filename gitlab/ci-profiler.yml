@@ -2,6 +2,10 @@
 # executor and privileged = true. Include this file, and add "extends: .ci-profiler" to the job.
 spec:
   inputs: # the same as in action.yml
+    html:
+      description: "Output: add the summary to the job's artifacts as a web page, ci-profile/summary.html, with a link on the job's page"
+      type: boolean
+      default: true
     artifact:
       description: "Output: add the full report to the job's artifacts, in ci-profile/"
       type: boolean
@@ -23,7 +27,7 @@ spec:
   services:
     # First, so that it sees the other services start.
     - name: ghcr.io/brennerm/ci-profiler:v1.0.0-beta.4
-      command: [gitlab, "-artifact=$[[ inputs.artifact ]]"]
+      command: [gitlab, "-html=$[[ inputs.html ]]", "-artifact=$[[ inputs.artifact ]]"]
       variables:
         CI_PROFILER_OTLP_ENDPOINT: "$[[ inputs.otlp-endpoint ]]"
         CI_PROFILER_OTLP_TRACES_ENDPOINT: "$[[ inputs.otlp-traces-endpoint ]]"
@@ -34,4 +38,5 @@ spec:
   artifacts:
     when: always
     paths: [ci-profile/]
+    reports: { annotations: ci-profile/annotations.json } # the link
     expire_in: 1 week

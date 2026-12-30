@@ -4,7 +4,7 @@ agent as a service, as on GitLab.com. Needs root and Docker. For a certain versi
 of the runner: gitlab.py AGENT v19.7.0"""
 import io, json, os, platform, re, shutil, signal, socket, subprocess, sys, tempfile, time, zipfile
 import fakegitlab
-from fakegitlab import SECRET, artifacts, log, sent, states
+from fakegitlab import SECRET, annotations, artifacts, log, sent, states
 
 AGENT = os.path.abspath(sys.argv[1])
 RUNNER = "gitlab/gitlab-runner:" + (sys.argv[2] if len(sys.argv) > 2 else "latest")
@@ -42,8 +42,8 @@ DOWNLOAD = "wget -qO /dev/null https://dl.google.com/go/go1.2.2.src.tar.gz"  # 9
 
 def job(n):
     script = [f"timeout 2 {HASH[n]} /dev/zero || true", "echo hi > result"] + [DOWNLOAD] * (n == HOSTED)
-    services = {501: [{"name": "alpine", "command": ["sleep", "100"]}], ENV_ONLY: service(artifact="false"),
-                HOSTED: service(artifact="true", otlp_endpoint=f"{url}/otlp/inputs", otlp_headers="$OTLP_HEADERS")}
+    services = {501: [{"name": "alpine", "command": ["sleep", "100"]}], ENV_ONLY: service(html="false", artifact="false"),
+                HOSTED: service(html="true", artifact="true", otlp_endpoint=f"{url}/otlp/inputs", otlp_headers="$OTLP_HEADERS")}
     # The inputs must win over the variables of the job, which may be for its own programs.
     variables = {ENV_ONLY: [("OTEL_EXPORTER_OTLP_ENDPOINT", f"{url}/otlp/env"), ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=public")],
                  HOSTED: [("OTEL_EXPORTER_OTLP_ENDPOINT", f"{url}/otlp/wrong"), ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"), ("OTLP_HEADERS", f"Authorization=Bearer%20{SECRET}", False)]}
@@ -126,15 +126,17 @@ for n in HASH:
     verify(f"job {n}", n, open(f"{out}/{n}/report.json").read(), stages, {501: "sleep"}.get(n, "ci-profiler"))
 z = zipfile.ZipFile(io.BytesIO(artifacts[str(HOSTED)]))
 print(log[str(HOSTED)].decode())
-check("service: files in the artifact", {"ci-profile/report.json", "ci-profile/summary.md"} <= set(z.namelist()), z.namelist())
+check("service: files in the artifact", {"ci-profile/report.json", "ci-profile/summary.md", "ci-profile/summary.html"} <= set(z.namelist()), z.namelist())
 if "ci-profile/report.json" in z.namelist():
     verify("service", HOSTED, z.read("ci-profile/report.json").decode(), stages[:4])
+check("service: link on the job's page", json.loads(annotations.get(str(HOSTED), "{}")) == {"CI profiler": [{"external_link": {
+    "label": "CI profile", "url": f"https://gitlab.example.com/g/p/-/jobs/{HOSTED}/artifacts/file/ci-profile/summary.html"}}]}, annotations)
 for n, path, auth in (HOSTED, "/otlp/inputs", f"Bearer {SECRET}"), (ENV_ONLY, "/otlp/env", "public"):
     mine = [(p, a) for p, a, body in sent if f"job {n}".encode() in body]
     check(f"service {n}: sent to OpenTelemetry", sorted(mine) == [(f"{path}/v1/metrics", auth), (f"{path}/v1/traces", auth)], mine)
     check(f"service {n}: the log says so", b"ci-profiler: sent the profile to" in log[str(n)] and SECRET.encode() not in log[str(n)])
 check("nothing sent elsewhere", len(sent) == 4, [p for p, _, _ in sent])
 names = zipfile.ZipFile(io.BytesIO(artifacts[str(ENV_ONLY)])).namelist()
-check("service without artifact: no report in it", not any("ci-profile" in name for name in names), names)
+check("service without artifact: no report in it", not any("ci-profile" in name for name in names) and str(ENV_ONLY) not in annotations, names)
 shutil.rmtree(tmp)
 sys.exit(f"{len(failed)} failed" if failed else 0)

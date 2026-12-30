@@ -5,15 +5,24 @@ A finished profile only goes where you configure it. Outputs don't depend on eac
 | Output | GitHub Action | GitLab service container | Service and DaemonSet |
 |---|---|---|---|
 | Job summary | `summary`, on by default | – | – |
+| [HTML report](#html-report) | `html: true` | `html`, on by default | with the files |
 | Artifact with the full report | `artifact: true` | `artifact`, on by default | – |
 | Files, one directory per job | – | – | `CI_PROFILER_OUT=/var/lib/ci-profiler` |
 | [OpenTelemetry](#opentelemetry) | `otlp-endpoint` | `otlp-endpoint` or `OTEL_EXPORTER_OTLP_ENDPOINT` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
 The systemd service reads these variables from `/etc/ci-profiler/env`, one `NAME=value` per line. For the DaemonSet, they are in `env` in the [Helm chart's values](kubernetes.md), or without Helm in the ConfigMap `ci-profiler`.
 
+## HTML report
+
+The timeline and all tables as one web page, in light or dark mode. It loads nothing from the internet, so it also works as a download.
+
+- **GitLab service container:** in the job's artifacts as `ci-profile/summary.html`, with a link on the job's page under "CI profiler". GitLab only opens it in the browser if the server has [GitLab Pages](https://docs.gitlab.com/ci/jobs/job_artifacts/) turned on, as on GitLab.com. For private and internal projects, it also needs Pages access control. The project doesn't need a Pages site. Without that, the link leads to the download.
+- **GitHub Action:** the artifact `ci-profile-<job id>.html`, not zipped.
+- **Service and DaemonSet:** `summary.html` in each job's directory.
+
 ## Files
 
-Each job gets a directory with `report.json` and `summary.md`. They are deleted after 30 days, and the oldest ones earlier if all together need more than 5 GB. `CI_PROFILER_KEEP_DAYS` and `CI_PROFILER_KEEP_MB` change that, with `0` for no limit. Directories with other files in them are never deleted.
+Each job gets a directory with `report.json`, `summary.md` and `summary.html`. They are deleted after 30 days, and the oldest ones earlier if all together need more than 5 GB. `CI_PROFILER_KEEP_DAYS` and `CI_PROFILER_KEEP_MB` change that, with `0` for no limit. Directories with other files in them are never deleted.
 
 The service can only write to `/var/lib/ci-profiler`. For another place, change `StateDirectory` too.
 

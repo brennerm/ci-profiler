@@ -12,7 +12,7 @@ build:
     - npm ci
 ```
 
-The report is in the job's artifacts, in `ci-profile/`. To send it to [OpenTelemetry](outputs.md#opentelemetry) as well, set the same inputs as in the GitHub Action:
+The job's page then has a link to the [HTML report](outputs.md#html-report), under "CI profiler". It is in the job's artifacts, in `ci-profile/`, next to the full data. To send it to [OpenTelemetry](outputs.md#opentelemetry) as well, set the same inputs as in the GitHub Action:
 
 ```yaml
 include:
@@ -20,7 +20,8 @@ include:
     inputs:
       otlp-endpoint: https://collector.example.com:4318
       otlp-headers: $OTLP_HEADERS # a masked CI/CD variable, such as Authorization=Bearer%20TOKEN
-      artifact: false # if you only want OpenTelemetry
+      html: false # these two if you only want OpenTelemetry
+      artifact: false
 ```
 
 `OTEL_EXPORTER_OTLP_*` variables of the job work too. If sending fails, the job's log says why. That can take 20 seconds.

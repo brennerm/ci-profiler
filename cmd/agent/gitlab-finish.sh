@@ -16,5 +16,10 @@ done
 cat "$messages"
 rm -f "$messages"
 [ -d "$dir/$CI_JOB_ID" ] || exit 0 # no artifact
-mkdir -p "$CI_PROJECT_DIR/ci-profile" && cp "$dir/$CI_JOB_ID"/* "$CI_PROJECT_DIR/ci-profile/" &&
+mkdir -p "$CI_PROJECT_DIR/ci-profile" && cp "$dir/$CI_JOB_ID"/* "$CI_PROJECT_DIR/ci-profile/" || exit
+# For the link on the job's page.
+links={}
+[ -f "$dir/$CI_JOB_ID/summary.html" ] &&
+	links='{"CI profiler": [{"external_link": {"label": "CI profile", "url": "'$CI_JOB_URL'/artifacts/file/ci-profile/summary.html"}}]}'
+printf '%s\n' "$links" >"$CI_PROJECT_DIR/ci-profile/annotations.json" &&
 	echo "ci-profiler: the report is in this job's artifacts, in ci-profile/"
