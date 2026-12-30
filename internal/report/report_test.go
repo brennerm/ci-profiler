@@ -3,6 +3,7 @@ package report
 import (
 	"math"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -163,6 +164,9 @@ gantt
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}
+	}
+	if shown := regexp.MustCompile(`(?s)<details>.*?</details>`).ReplaceAllString(md, ""); !strings.Contains(shown, want) || strings.Contains(shown, "|") {
+		t.Errorf("only the timeline should be visible:\n%s", shown)
 	}
 	if out := os.Getenv("TIMELINE_OUT"); out != "" {
 		os.WriteFile(out, []byte(md), 0o644)
