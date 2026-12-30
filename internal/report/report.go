@@ -41,9 +41,22 @@ type Command struct {
 	Count int        `json:"count"`
 	Wall  float64    `json:"wall_ms"`
 	Stat  model.Stat `json:"stat"`
-	Mem   uint64     `json:"mem_peak"` // of the run that needed most
+	Mem   uint64     `json:"mem_peak"`        // of the run that needed most
+	Cache string     `json:"cache,omitempty"` // of install commands: "warm", or "downloaded" if any run had to
 	procs []int
 }
+
+// installs are the commands that get their packages from a cache if they can.
+var installs = map[string]bool{
+	"npm ci": true, "npm install": true, "npm i": true, "npm add": true,
+	"pnpm install": true, "pnpm i": true, "pnpm add": true, "pnpm fetch": true,
+	"yarn install": true, "yarn add": true, "pip install": true, "pip download": true, "pip wheel": true,
+	"uv sync": true, "uv pip": true, "go mod": true, "cargo fetch": true,
+}
+
+// shortcut: a cold install of less than this counts as warm, use file opens in the cache if that matters.
+// npm and pip ask the registry about each package even with a full cache, which took up to 24 kB.
+const warmLimit = 100_000
 
 type Download struct {
 	Step    string `json:"step"`
@@ -287,12 +300,22 @@ func commands(rec *model.Recording, kids [][]int, roots []int) []Command {
 		c.Count++
 		c.Wall += p.End - p.Start
 		c.Mem = max(c.Mem, p.TreeMem)
+		var got uint64 // in this run, also from a mirror on this machine
 		add := func(j int) {
-			c.Stat.Add(rec.Procs[j].Stat)
+			s := rec.Procs[j].Stat
+			c.Stat.Add(s)
+			got += s.RX + s.RXLocal
 			c.procs = append(c.procs, j)
 		}
 		add(i)
 		walk(kids, i, add)
+		switch {
+		case !installs[p.Label]:
+		case got >= warmLimit:
+			c.Cache = "downloaded"
+		case c.Cache == "" && p.Exit == 0 && !p.Running: // a failed one may not have got to it
+			c.Cache = "warm"
+		}
 	}
 	for _, r := range roots {
 		visit(r)
@@ -347,7 +370,7 @@ func (r *Report) Markdown() string {
 	var rows []row
 	for _, s := range r.Steps {
 		for _, c := range s.Commands {
-			if c.Wall >= 500 || c.Stat.RX >= 1<<20 || c.Stat.DiskRead+c.Stat.DiskWritten >= 10<<20 {
+			if c.Wall >= 500 || c.Stat.RX >= 1<<20 || c.Stat.DiskRead+c.Stat.DiskWritten >= 10<<20 || c.Cache != "" {
 				rows = append(rows, row{s.Name, c})
 			}
 		}
@@ -355,11 +378,15 @@ func (r *Report) Markdown() string {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
 	if len(rows) > 0 {
 		p("\n### Longest commands\n\nEach includes everything it started.\n")
-		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|")
+		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory | Package cache |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")
 		for _, x := range rows[:min(15, len(rows))] {
-			p("| `%s` | %s | %d | %s | %s | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
+			cache := cmp.Or(x.c.Cache, "–")
+			if cache == "downloaded" {
+				cache += " " + size(float64(x.c.Stat.RX+x.c.Stat.RXLocal))
+			}
+			p("| `%s` | %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
 				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6),
-				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem))
+				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem), cache)
 		}
 	}
 
@@ -455,7 +482,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 	l := append([]model.Pull(nil), rec.Pulls...)
 	sort.SliceStable(l, func(i, j int) bool { return l[i].End-l[i].Start > l[j].End-l[j].Start })
 	p("\n### Image pulls\n")
-	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size |\n|---|---|--:|--:|--:|--:|---|--:|")
+	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size | Cache |\n|---|---|--:|--:|--:|--:|---|--:|---|")
 	for _, x := range l[:min(15, len(l))] {
 		find, down, unpack, bytes := dur(x.End-x.Start), "–", "–", "–"
 		if x.Found > 0 {
@@ -480,15 +507,22 @@ func (r *Report) pulls(p func(string, ...any)) {
 		if x.Shared > 0 {
 			layers += fmt.Sprintf(", %d downloaded by another pull", x.Shared)
 		}
+		cache := "–"
+		switch {
+		case x.Cached > 0:
+			cache = "partial"
+		case x.Layers+x.Shared > 0 && !x.Partial:
+			cache = "cold"
+		}
 		switch {
 		case x.Failed:
-			layers = "failed"
+			layers, cache = "failed", "–"
 		case x.Shared == 0 && (x.UpToDate || x.Layers == 0 && x.End > x.Start): // Docker also says so after another pull got it
-			layers = "all already there"
+			layers, cache = "all already there", "warm"
 		case x.Partial:
 			layers = "at least " + layers
 		}
-		p("| %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes)
+		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes, cache)
 	}
 }
 

@@ -71,9 +71,36 @@ func TestBuild(t *testing.T) {
 	}
 	md := r.Markdown()
 	for _, want := range []string{"`npm ci`", "8.0 MB", "`dockerd`", "npm ci (2.9 s, ↓ 8.0 MB) :crit, 10, 2900",
-		"400.0 MB |", "300.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
+		"400.0 MB |", "300.0 MB | downloaded 8.0 MB |", "up to 15.00 GB of its 16.00 GB", "[!WARNING]", "| 7.0 MB | 11.0 MB |", "read 5.0 MB and wrote 3.0 MB in 42 operations, and were busy 50%", "killed `npm ci` in", "killed `java` outside"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+}
+
+func TestPackageCache(t *testing.T) {
+	const limit = warmLimit
+	for _, c := range []struct {
+		name string
+		runs []model.Proc
+		want string
+	}{
+		{"below the limit", []model.Proc{{Label: "npm ci", Stat: model.Stat{RX: limit - 1}}}, "warm"},
+		{"at the limit", []model.Proc{{Label: "npm ci", Stat: model.Stat{RX: limit}}}, "downloaded"},
+		{"from a local mirror", []model.Proc{{Label: "go mod", Stat: model.Stat{RXLocal: limit}}}, "downloaded"},
+		{"each run has its own limit", []model.Proc{{Label: "pip install", Stat: model.Stat{RX: limit - 1}}, {Label: "pip install", Stat: model.Stat{RX: limit - 1}}}, "warm"},
+		{"one of two runs", []model.Proc{{Label: "pip install", Stat: model.Stat{RX: limit}}, {Label: "pip install"}}, "downloaded"},
+		{"failed before it downloaded", []model.Proc{{Label: "npm ci", Exit: 1}}, ""},
+		{"not an install", []model.Proc{{Label: "npm run"}}, ""},
+	} {
+		rec := &model.Recording{CPUs: 4, SliceMS: 100, Procs: []model.Proc{{Parent: -1, Tag: 1, End: 100, Label: "bash (step script)"}},
+			Tags: []model.Tag{{ID: 1, Action: "__run", EnvOK: true, End: 100}}}
+		for _, p := range c.runs {
+			p.Tag = 1
+			rec.Procs = append(rec.Procs, p)
+		}
+		if got := Build(rec, nil, "42", "").Steps[0].Commands[0].Cache; got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
 }
@@ -122,7 +149,7 @@ gantt
 	if !strings.Contains(md, want) {
 		t.Errorf("missing:\n%s\nin:\n%s", want, md)
 	}
-	for _, want := range []string{"| 0, 1 already there, 2 downloaded by another pull | – |", "| 1 | unknown |"} {
+	for _, want := range []string{"| 0, 1 already there, 2 downloaded by another pull | – | partial |", "| 1 | unknown | cold |", "| failed | – | – |", "| all already there | – | warm |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}

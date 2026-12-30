@@ -117,6 +117,7 @@ check("times are in order", p["start_ms"] < p["found_ms"] <= p["downloaded_ms"] 
 s = steps["pull"]
 check("the pull takes up most of its step", p["end_ms"] - p["start_ms"] > 0.8 * (s["end_ms"] - s["start_ms"]))
 check("a second pull has nothing to do", one["again"].get("up_to_date") and rx("again") < 1e5, rx("again"))
+check("a new image is cold, one pulled before is warm", all(any(l.startswith(f"| {IMAGES[i]} | {s} |") and l.endswith(f"| {c} |") for l in md.splitlines()) for i, s, c in (("run", "run", "cold"), ("pull", "again", "warm"))))
 check("a failed pull is marked", one["missing"].get("failed"))
 check("the others aren't", not any(p.get("failed") or p.get("partial") for k, p in one.items() if k != "missing"))
 push = [p["stat"]["tx_local"] for p in rec["procs"] if p["label"] == "docker push"]

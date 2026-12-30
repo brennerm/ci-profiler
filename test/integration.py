@@ -163,6 +163,7 @@ n = sum(p["tag"] == tag and p["label"] == "true" for p in rec["procs"])
 check("every short process seen", n == SHORT, n)
 npm = [c for c in s["npm"]["commands"] if c["label"] == "npm ci"]
 check("npm ci detected, with its children's downloads", npm and npm[0]["stat"]["rx"] > 24e6, npm and npm[0]["stat"]["rx"])
+check("npm ci downloaded its packages", npm and npm[0].get("cache") == "downloaded")
 hosts = {(d["process"], d["host"]) for d in rep["downloads"] if d["step"] == "npm"}
 check("postinstall download is separate", ("node install.js", IP) in hosts, hosts)
 check("registry host name", any(h == "registry.npmjs.org" for _, h in hosts))

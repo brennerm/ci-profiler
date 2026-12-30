@@ -10,3 +10,4 @@
 - Disk reads leave out what was already in memory. Writes count when a program makes them, not when they reach the disk.
 - Downloads and uploads cover TCP only, not HTTP/3.
 - "Busy", "Network" and so on are estimates: each sample of a step gets one label.
+- The package cache of an install command such as `npm ci` counts as warm if each run downloaded less than 100 kB. So a cold install of a few small packages also does, and one with a warm cache doesn't if an install script downloads more. If a cache action restored the packages, that download is in its own step. Installs inside other commands, such as `make`, aren't labelled.

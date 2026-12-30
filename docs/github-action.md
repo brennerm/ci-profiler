@@ -45,4 +45,4 @@ During a parallel compile on a 16-core machine, the agent used about 2% of one c
 
 Work in containers counts for the step that started them: `docker run`, `docker exec`, Compose, Docker actions and the `RUN` lines of image builds. The profiler follows the IDs that Docker hands out, and leaves out what it can't match with certainty.
 
-Image pulls by a Docker service on the same machine are listed with the step that waited for them: how long it took to find, download and unpack the layers, how many were already there, and how much was downloaded. If several pulls wait for the same layer at once, it only counts for the first. Base images of builds only count as downloads.
+Image pulls by a Docker service on the same machine are listed with the step that waited for them: how long it took to find, download and unpack the layers, how many were already there, and how much was downloaded. The cache was cold if no layer was there yet, partial if some were, and warm if all were. If several pulls wait for the same layer at once, it only counts for the first. Base images of builds only count as downloads.
