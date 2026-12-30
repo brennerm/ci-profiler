@@ -104,6 +104,8 @@ step("curl", f"curl -sSfo /dev/null -H 'X-Test: {SECRET}' http://{IP}:{files.ser
 SHORT = 3000
 step("short", f"for i in $(seq {SHORT}); do /bin/true; done")
 step("npm", "cd app && npm ci --install-links --cache ../npm-cache --silent --foreground-scripts")
+# The same package again without the install script, which would download each time.
+step("npm-warm", "cd app && rm -rf node_modules && npm ci --install-links --cache ../npm-cache --silent --ignore-scripts")
 step("server", "python3 -m http.server 18765 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1")
 step("client", """for i in 1 2 3; do curl -sfo /dev/null http://127.0.0.1:18765/app/package-lock.json; done; sleep 1
 python3 -c '
@@ -149,7 +151,7 @@ s = {x["key"]: x for x in rep["steps"]}
 wall = lambda k: s[k]["end_ms"] - s[k]["start_ms"]
 share = lambda k, f: s[k]["time"][f] / wall(k)
 
-check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "cached", "threads", "curl", "short", "npm", "server", "client", "mem", "mem-short", "oom"], list(s))
+check("all steps found", list(s) == ["cpu", "sleep", "disk", "read", "write", "cached", "threads", "curl", "short", "npm", "npm-warm", "server", "client", "mem", "mem-short", "oom"], list(s))
 busy, cores = share("cpu", "cpu_ms"), s["cpu"]["avg_cores"]
 check("cpu step is busy", busy > 0.9 and 0.85 < cores < 1.1, f"{busy:.0%} of the time, {cores:.2f} cores")
 check("sleep step is idle", share("sleep", "idle_ms") > 0.95)
@@ -163,6 +165,9 @@ n = sum(p["tag"] == tag and p["label"] == "true" for p in rec["procs"])
 check("every short process seen", n == SHORT, n)
 npm = [c for c in s["npm"]["commands"] if c["label"] == "npm ci"]
 check("npm ci detected, with its children's downloads", npm and npm[0]["stat"]["rx"] > 24e6, npm and npm[0]["stat"]["rx"])
+check("npm ci downloaded its packages", npm and npm[0].get("cache") == "downloaded")
+warm = [(c.get("cache"), c["stat"]["rx"]) for c in s["npm-warm"]["commands"] if c["label"] == "npm ci"]
+check("the next one had a warm cache", [c for c, _ in warm] == ["warm"], warm)
 hosts = {(d["process"], d["host"]) for d in rep["downloads"] if d["step"] == "npm"}
 check("postinstall download is separate", ("node install.js", IP) in hosts, hosts)
 check("registry host name", any(h == "registry.npmjs.org" for _, h in hosts))

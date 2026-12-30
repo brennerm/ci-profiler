@@ -41,9 +41,31 @@ type Command struct {
 	Count int        `json:"count"`
 	Wall  float64    `json:"wall_ms"`
 	Stat  model.Stat `json:"stat"`
-	Mem   uint64     `json:"mem_peak"` // of the run that needed most
+	Mem   uint64     `json:"mem_peak"`        // of the run that needed most
+	Cache string     `json:"cache,omitempty"` // of install commands: "warm", or "downloaded" if any run had to
 	procs []int
 }
+
+// installs are the commands that get their packages from a cache if they can. Not gem install and
+// helm dependency: these download an index of 0.7 and 7 MB each time.
+var installs = map[string]bool{
+	"npm ci": true, "npm clean-install": true, "npm install": true, "npm install-test": true, "npm i": true, "npm add": true,
+	"pnpm ci": true, "pnpm install": true, "pnpm i": true, "pnpm add": true, "pnpm fetch": true,
+	"yarn install": true, "yarn add": true, "bun install": true, "bun i": true, "bun add": true, "bun ci": true,
+	"deno install": true, "deno ci": true, "playwright install": true,
+	"pip install": true, "pip download": true, "pip wheel": true, "pipenv install": true, "pipenv sync": true,
+	"poetry install": true, "poetry add": true, "poetry sync": true, "pre-commit install-hooks": true,
+	"uv sync": true, "uv pip": true, "uv add": true, "uv tool": true,
+	"go mod": true, "go get": true, "go install": true, "cargo fetch": true, "rustup toolchain": true, "rustup target": true, "rustup component": true,
+	"bundle install": true, "composer install": true, "dotnet restore": true, "flutter pub": true, "terraform init": true,
+	"mvn dependency:go-offline": true, "mvn dependency:resolve": true, "gradle dependencies": true,
+	"apt-get install": true, "apt install": true, "apk add": true, "dnf install": true,
+}
+
+// shortcut: a cold install of less than this counts as warm, use file opens in the cache if that matters.
+// It is this high because some ask the registry about each package even with a full cache: pip took
+// 114 kB for 95 packages, uv pip 306 kB, and npm install without a lockfile 261 kB for 394.
+const warmLimit = 500_000
 
 type Download struct {
 	Step    string `json:"step"`
@@ -287,12 +309,22 @@ func commands(rec *model.Recording, kids [][]int, roots []int) []Command {
 		c.Count++
 		c.Wall += p.End - p.Start
 		c.Mem = max(c.Mem, p.TreeMem)
+		var got uint64 // in this run, also from a mirror on this machine
 		add := func(j int) {
-			c.Stat.Add(rec.Procs[j].Stat)
+			s := rec.Procs[j].Stat
+			c.Stat.Add(s)
+			got += s.RX + s.RXLocal
 			c.procs = append(c.procs, j)
 		}
 		add(i)
 		walk(kids, i, add)
+		switch {
+		case !installs[p.Label]:
+		case got >= warmLimit:
+			c.Cache = "downloaded"
+		case c.Cache == "" && p.Exit == 0 && !p.Running: // a failed one may not have got to it
+			c.Cache = "warm"
+		}
 	}
 	for _, r := range roots {
 		visit(r)
@@ -347,7 +379,7 @@ func (r *Report) Markdown() string {
 	var rows []row
 	for _, s := range r.Steps {
 		for _, c := range s.Commands {
-			if c.Wall >= 500 || c.Stat.RX >= 1<<20 || c.Stat.DiskRead+c.Stat.DiskWritten >= 10<<20 {
+			if c.Wall >= 500 || c.Stat.RX >= 1<<20 || c.Stat.DiskRead+c.Stat.DiskWritten >= 10<<20 || c.Cache != "" {
 				rows = append(rows, row{s.Name, c})
 			}
 		}
@@ -355,11 +387,15 @@ func (r *Report) Markdown() string {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].c.Wall > rows[j].c.Wall })
 	if len(rows) > 0 {
 		p("\n### Longest commands\n\nEach includes everything it started.\n")
-		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|")
+		p("| Command | Step | Runs | Time | CPU time | Disk wait | Disk read | Disk written | Downloaded | Peak memory | Package cache |\n|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")
 		for _, x := range rows[:min(15, len(rows))] {
-			p("| `%s` | %s | %d | %s | %s | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
+			cache := cmp.Or(x.c.Cache, "–")
+			if cache == "downloaded" {
+				cache += " " + size(float64(x.c.Stat.RX+x.c.Stat.RXLocal))
+			}
+			p("| `%s` | %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |", x.c.Label, cell(x.step), x.c.Count, dur(x.c.Wall),
 				dur(float64(x.c.Stat.CPU)/1e6), dur(float64(x.c.Stat.IO)/1e6),
-				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem))
+				size(float64(x.c.Stat.DiskRead)), size(float64(x.c.Stat.DiskWritten)), size(float64(x.c.Stat.RX)), memSize(x.c.Mem), cache)
 		}
 	}
 
@@ -455,7 +491,7 @@ func (r *Report) pulls(p func(string, ...any)) {
 	l := append([]model.Pull(nil), rec.Pulls...)
 	sort.SliceStable(l, func(i, j int) bool { return l[i].End-l[i].Start > l[j].End-l[j].Start })
 	p("\n### Image pulls\n")
-	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size |\n|---|---|--:|--:|--:|--:|---|--:|")
+	p("| Image | Step | Waited | Finding layers | Downloading | Unpacking the rest | Layers | Size | Cache |\n|---|---|--:|--:|--:|--:|---|--:|---|")
 	for _, x := range l[:min(15, len(l))] {
 		find, down, unpack, bytes := dur(x.End-x.Start), "–", "–", "–"
 		if x.Found > 0 {
@@ -480,15 +516,22 @@ func (r *Report) pulls(p func(string, ...any)) {
 		if x.Shared > 0 {
 			layers += fmt.Sprintf(", %d downloaded by another pull", x.Shared)
 		}
+		cache := "–"
+		switch {
+		case x.Cached > 0:
+			cache = "partial"
+		case x.Layers+x.Shared > 0 && !x.Partial:
+			cache = "cold"
+		}
 		switch {
 		case x.Failed:
-			layers = "failed"
+			layers, cache = "failed", "–"
 		case x.Shared == 0 && (x.UpToDate || x.Layers == 0 && x.End > x.Start): // Docker also says so after another pull got it
-			layers = "all already there"
+			layers, cache = "all already there", "warm"
 		case x.Partial:
 			layers = "at least " + layers
 		}
-		p("| %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes)
+		p("| %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(x.Image), cell(step[x.Tag]), dur(x.End-x.Start), find, down, unpack, layers, bytes, cache)
 	}
 }
 
