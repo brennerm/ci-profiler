@@ -179,7 +179,7 @@ gantt
 	if !strings.Contains(md, want) {
 		t.Errorf("missing:\n%s\nin:\n%s", want, md)
 	}
-	for _, want := range []string{"| 0, 1 already there, 2 downloaded by another pull | – | partial |", "| 1 | unknown | cold |", "| failed | – | – |", "| all already there | – | warm |"} {
+	for _, want := range []string{"| 0, 1 already there, 2 downloaded by another pull | – | – | partial |", "| 1 | unknown | – | cold |", "| failed | – | – | – |", "| all already there | – | – | warm |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}
@@ -189,6 +189,33 @@ gantt
 	}
 	if out := os.Getenv("TIMELINE_OUT"); out != "" {
 		os.WriteFile(out, []byte(md), 0o644)
+	}
+}
+
+func TestSpeed(t *testing.T) {
+	rx := model.Slice{0, 0, 0, 1e6}
+	rec := &model.Recording{CPUs: 4, SliceMS: 100, Duration: 1000,
+		Procs: []model.Proc{{Parent: -1, Tag: 1, End: 1000, Label: "curl"}, {Parent: -1, Tag: 1, End: 1000, Label: "wget"}},
+		Tags:  []model.Tag{{ID: 1, Action: "a", EnvOK: true, End: 1000, Slices: []model.Slice{rx, rx, {}, {}, {}, rx, rx}}},
+		Conns: []model.Conn{
+			{Proc: 0, Host: "idle", RX: 30e6, First: 50, Last: 650}, // nothing came from 200 to 500
+			{Proc: 0, Host: "parallel", RX: 10e6, First: 0, Last: 150},
+			{Proc: 0, Host: "parallel", RX: 10e6, First: 100, Last: 200},
+			{Proc: 1, Host: "late", RX: 5e6, First: 210, Last: 260}, // the sample missed it
+			{Proc: 1, Host: "small", RX: 1e6, First: 0, Last: 100},
+		},
+		Pulls: []model.Pull{
+			{Tag: 1, Proc: -1, Image: "all", End: 900, Found: 100, Downloaded: 600, Size: 5e7, Layers: 2, Sized: 2},
+			{Tag: 1, Proc: -1, Image: "some", End: 900, Found: 100, Downloaded: 350, Size: 5e7, Layers: 2, Sized: 1},
+			{Tag: 1, Proc: -1, Image: "shared", End: 900, Found: 100, Downloaded: 600, Size: 5e7, Layers: 1, Sized: 1, Shared: 1},
+		},
+	}
+	md := Build(rec, nil, "42", "").Markdown()
+	for _, want := range []string{"| 30.0 MB | 100.0 MB/s | idle |", "| 20.0 MB | 100.0 MB/s | parallel |", "| 5.0 MB | 100.0 MB/s | late |", "| 1.0 MB | – | small |",
+		"| 2 | 50.0 MB | 100.0 MB/s | cold |", "| 2 | ≥ 50.0 MB | ≥ 200.0 MB/s | cold |", "| 1, 1 downloaded by another pull | 50.0 MB | – | cold |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q in:\n%s", want, md)
+		}
 	}
 }
 
