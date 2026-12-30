@@ -5,7 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
@@ -32,14 +32,12 @@ func daemon(args []string) error {
 	tokenFile := fs.String("token-file", "", "file with a token that may read Actions, needed for private repositories (default: $GITHUB_TOKEN)")
 	ready := fs.String("ready", "", "file that gets this process's PID once it can see jobs, or right away without any output")
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
-	for name, env := range map[string]string{"out": "CI_PROFILER_OUT", "keep-days": "CI_PROFILER_KEEP_DAYS", "keep-mb": "CI_PROFILER_KEEP_MB"} {
-		if v := os.Getenv(env); v != "" {
-			if err := fs.Set(name, v); err != nil {
-				return fmt.Errorf("%s is %q: %w", env, v, err)
-			}
-		}
+	if err := fromEnv(fs, map[string]string{"out": "CI_PROFILER_OUT", "keep-days": "CI_PROFILER_KEEP_DAYS", "keep-mb": "CI_PROFILER_KEEP_MB"}); err != nil {
+		return err
 	}
-	_ = fs.Parse(args) // flags win over variables
+	if err := parse(fs, args); err != nil {
+		return err
+	}
 	if err := collect.CheckInterval(*interval); err != nil {
 		return err
 	}
@@ -66,31 +64,33 @@ func daemon(args []string) error {
 		return writeFile(*ready, []byte(strconv.Itoa(os.Getpid())))
 	}
 	if len(outs) == 0 {
-		log.Println("warning: no output is configured, so jobs aren't recorded. Set CI_PROFILER_OUT to a directory for reports, or OTEL_EXPORTER_OTLP_ENDPOINT to send them, or both")
+		slog.Warn("no output is configured, so jobs aren't recorded. Set CI_PROFILER_OUT to a directory for reports, or OTEL_EXPORTER_OTLP_ENDPOINT to send them, or both")
 		if err := isReady(); err != nil {
 			return err
 		}
 		<-ctx.Done()
 		return nil
 	}
-	log.Println("reports go to", outs)
+	for _, o := range outs {
+		slog.Info("reports go to", "output", o.String()) // as JSON, o itself would be its fields
+	}
 
 	var wg sync.WaitGroup
 	err = collect.Daemon(ctx, *interval, func() error {
-		log.Println("waiting for jobs")
+		slog.Info("waiting for jobs")
 		return isReady()
 	}, func(rec *model.Recording) {
 		wg.Go(func() {
 			rep := build(ctx, client, rec)
-			name := "job " + rep.JobID
+			log := slog.With("job", rep.JobID)
 			if rep.Run != nil {
-				name += fmt.Sprintf(" (%s, run %s)", rep.Run.Repository, rep.Run.ID)
+				log = log.With("repository", rep.Run.Repository, "run", rep.Run.ID)
 			}
 			for _, o := range outs {
 				if err := o.put(ctx, rep); err != nil {
-					log.Printf("%s didn't get to %s completely: %v", name, o, err)
+					log.Error("report not delivered completely", "output", o.String(), "err", err)
 				} else {
-					log.Printf("%s is in %s", name, o)
+					log.Info("report delivered", "output", o.String())
 				}
 			}
 		})
@@ -110,7 +110,7 @@ func build(ctx context.Context, client *github.Client, rec *model.Recording) *re
 	if rec.GitHub != nil {
 		found, err := client.FindJob(ctx, rec.GitHub, rec.StartedAt)
 		if err != nil {
-			log.Println("steps are shown by ID, because their names couldn't be read:", err)
+			slog.Warn("steps are shown by ID, because their names couldn't be read", "err", err)
 		} else {
 			job, id = found, fmt.Sprint(found.ID)
 		}

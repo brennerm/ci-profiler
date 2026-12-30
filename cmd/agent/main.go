@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
@@ -41,9 +42,43 @@ func main() {
 
 func fail(err error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if _, ok := slog.Default().Handler().(*slog.JSONHandler); ok {
+			slog.Error(err.Error())
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
+}
+
+// parse adds the flags for the agent's log, reads all flags, and sets up the log.
+func parse(fs *flag.FlagSet, args []string) error {
+	var level slog.Level
+	fs.TextVar(&level, "log-level", slog.LevelInfo, "least important messages to log: debug, info, warn or error ($CI_PROFILER_LOG_LEVEL)")
+	asJSON := fs.Bool("log-json", false, "log one JSON object per line ($CI_PROFILER_LOG_JSON)")
+	if err := fromEnv(fs, map[string]string{"log-level": "CI_PROFILER_LOG_LEVEL", "log-json": "CI_PROFILER_LOG_JSON"}); err != nil {
+		return err
+	}
+	if err := fs.Parse(args); err != nil { // flags win over variables
+		return err
+	}
+	slog.SetLogLoggerLevel(level) // only for text
+	if *asJSON {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	}
+	return nil
+}
+
+// fromEnv sets flags from environment variables.
+func fromEnv(fs *flag.FlagSet, vars map[string]string) error {
+	for name, env := range vars {
+		if v := os.Getenv(env); v != "" {
+			if err := fs.Set(name, v); err != nil {
+				return fmt.Errorf("%s is %q: %w", env, v, err)
+			}
+		}
+	}
+	return nil
 }
 
 func record(args []string) error {
@@ -52,7 +87,9 @@ func record(args []string) error {
 	ready := fs.String("ready", "", "file that gets this process's PID once recording has started")
 	worker := fs.Int("worker-pid", 0, "PID of the runner's worker (default: find it)")
 	interval := fs.Duration("interval", 100*time.Millisecond, "time between samples: shorter gives finer graphs, but larger reports")
-	_ = fs.Parse(args)
+	if err := parse(fs, args); err != nil {
+		return err
+	}
 	if err := collect.CheckInterval(*interval); err != nil {
 		return err
 	}

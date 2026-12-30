@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,7 +69,7 @@ func (r *files) prune() {
 	defer r.mu.Unlock()
 	entries, err := os.ReadDir(r.dir)
 	if err != nil {
-		log.Println("old reports weren't deleted:", err)
+		slog.Warn("old reports weren't deleted", "err", err)
 		return
 	}
 	type job struct {
@@ -120,7 +120,7 @@ func (r *files) prune() {
 		size += j.size
 	}
 	if deleted > 0 {
-		log.Printf("deleted %d old report(s)", deleted)
+		slog.Info("deleted old reports", "count", deleted)
 	}
 }
 
@@ -133,7 +133,7 @@ func remove(dir string, files []string) bool {
 		}
 	}
 	if err := errors.Join(append(errs, os.Remove(dir))...); err != nil {
-		log.Println("an old report wasn't deleted:", err)
+		slog.Warn("an old report wasn't deleted", "err", err)
 		return false
 	}
 	return true

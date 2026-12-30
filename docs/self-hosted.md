@@ -39,6 +39,7 @@ sudo systemctl enable --now ci-profiler
 - After changes to `/etc/ci-profiler/env`, run `sudo systemctl restart ci-profiler`.
 - To upgrade, install the newer package. It keeps your settings and restarts the service if it runs. Jobs that run at that moment are lost.
 - For another sampling interval, run `sudo systemctl edit ci-profiler` and add `[Service]`, `ExecStart=` and `ExecStart=ci-profiler daemon -interval 20ms`, each on its own line.
+- `journalctl -u ci-profiler` shows the agent's log. `CI_PROFILER_LOG_LEVEL` in `/etc/ci-profiler/env` sets the least important messages in it: `debug`, `info` (default), `warn` or `error`. `CI_PROFILER_LOG_JSON=true` logs one JSON object per line. The flags `-log-level` and `-log-json` do the same, and win.
 - Several runners on one machine are kept apart.
 - Step names come from GitHub's API. Private repositories need a token that may read Actions, as `GITHUB_TOKEN` in `/etc/ci-profiler/env`.
 - Jobs that already ran when the agent started are skipped.

@@ -113,7 +113,7 @@ def gitlab(version, first):
     kubectl("-n", NS, "delete", "pod", "first-try", "gitlab", "gitlab-runner", "--ignore-not-found", "--grace-period=1")  # of the version before
     apply(pod("first-try", "true", env={"CI_JOB_ID": f"{RUN}{first + 1}"}))
     deadline = time.time() + 60
-    while f"job {RUN}{first + 1}: its containers ended" not in kubectl("-n", "ci-profiler", "logs", "ds/ci-profiler") and time.time() < deadline:
+    while f"they get no report job={RUN}{first + 1}" not in kubectl("-n", "ci-profiler", "logs", "ds/ci-profiler") and time.time() < deadline:
         time.sleep(1)
     download = f"wget -qO /dev/null http://api.{NS}.svc/3000000"
     # The last command must not pass for a stage of another job.
